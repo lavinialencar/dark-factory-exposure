@@ -1,4 +1,4 @@
-# Exposure (stage 2) — build and run
+# Exposure (stage 3) — build and run
 
 Needs only Docker. No manual setup; the image has no dependencies beyond
 Python 3.12 (standard library only), and nothing is fetched at run time.
@@ -39,6 +39,7 @@ any other host.
 
 1. Paste the ops token (the `ops_token` given at reset) into **Ops token**.
 2. Press **Open**. The summary and the first 50 open exposures appear.
+Each exposure row also lists the top-level packages it comes in through (`via ...`).
 3. Use **Ecosystem** to filter and **Refresh** to read the fleet again; both
    keep the token you opened with.
 

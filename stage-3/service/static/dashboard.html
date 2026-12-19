@@ -71,6 +71,7 @@
   .row > * { min-width: 0; overflow-wrap: anywhere; }
   .row .id { font-weight: 600; }
   .row .id small { display: block; font-weight: 400; color: var(--muted); }
+  .row .id small.via { color: var(--accent); }
   .num { font-variant-numeric: tabular-nums; }
   .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
   .badge.open { background: var(--open-bg); color: var(--open-ink); }
@@ -228,6 +229,13 @@
     var small = document.createElement("small");
     small.textContent = text(e.advisory_id);
     id.appendChild(small);
+    if (Array.isArray(e.via) && e.via.length) {
+      var via = document.createElement("small");
+      via.className = "via";
+      via.setAttribute("data-testid", "exposure-" + key + "-via");
+      via.textContent = "via " + e.via.filter(function (v) { return typeof v === "string"; }).join(", ");
+      id.appendChild(via);
+    }
     row.appendChild(id);
 
     var eco = typeof e.ecosystem === "string" ? e.ecosystem : "plain";
