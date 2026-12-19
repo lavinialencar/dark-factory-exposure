@@ -1,4 +1,4 @@
-"""Exposure service, stage 3: HTTP API and dashboard (stdlib only).
+"""Exposure service, stage 4: HTTP API and dashboard (stdlib only).
 
 Start: python3 -u main.py   (env PORT, default 8080; DATA_DIR, default /data;
                               PLAN_POLICY=start selects the §14 starting policy)
@@ -8,6 +8,7 @@ import gc
 import hashlib
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -18,20 +19,23 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import validate as V  # noqa: E402
 from planner import make_plan  # noqa: E402
-from state import State, vkey  # noqa: E402
+from state import LATE_DAYS, State, vkey  # noqa: E402
 import versions  # noqa: E402
 from store import Journal  # noqa: E402
 
-EXPORT_FORMAT = "exposure-service-export/3"
-EXPORT_SALT = b"exposure-service-export/3:5be2f90d1a47"
+EXPORT_FORMAT = "exposure-service-export/4"
+EXPORT_SALT = b"exposure-service-export/4:9d06b3e81f2c"
+# Documents exported by the stage-3 service (stage-4 "Upgrades").
+STAGE3_FORMAT = "exposure-service-export/3"
+STAGE3_SALT = b"exposure-service-export/3:5be2f90d1a47"
 # Documents exported by the stage-2 service (stage-3 "Upgrades").
 STAGE2_FORMAT = "exposure-service-export/2"
 STAGE2_SALT = b"exposure-service-export/2:c41d8e07a96f"
 # Documents exported by the stage-1 service (stage-2 "Upgrades").
 STAGE1_FORMAT = "exposure-service-export/1"
 STAGE1_SALT = b"exposure-service-export/1:7f3c9a1e5b2d"
-IMPORT_SALTS = {EXPORT_FORMAT: EXPORT_SALT, STAGE2_FORMAT: STAGE2_SALT,
-                STAGE1_FORMAT: STAGE1_SALT}
+IMPORT_SALTS = {EXPORT_FORMAT: EXPORT_SALT, STAGE3_FORMAT: STAGE3_SALT,
+                STAGE2_FORMAT: STAGE2_SALT, STAGE1_FORMAT: STAGE1_SALT}
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -61,6 +65,9 @@ ROUTES = [
     ("POST", ("advisories",), "advisory", ("feed",), True),
     ("GET", ("advisories", "{a}"), "get_advisory", ("ops",), False),
     ("POST", ("advisories", "{a}", "exploited"), "exploited", ("feed",), True),
+    ("POST", ("advisories", "{a}", "amendments"), "amend", ("feed",), True),
+    ("POST", ("advisories", "{a}", "withdrawal"), "withdraw", ("feed",), True),
+    ("POST", ("acceptances",), "accept", ("team", "ops"), True),
     ("GET", ("deployments", "{d}"), "get_deployment", ("team", "ops"), False),
     ("POST", ("deployments", "{d}", "scans"), "scan", ("scanner",), True),
     ("POST", ("deployments", "{d}", "changes"), "change", ("ops",), True),
@@ -184,7 +191,10 @@ class Service:
         # 4. the body (and the Idempotency-Key header)
         try:
             body = V.parse_json(raw)
-            args = getattr(V, name + "_body")(body)
+            if name == "amend":   # ranges in the advisory's ecosystem
+                args = V.amend_body(body, st.advisories[ids["a"]].pk[0])
+            else:
+                args = getattr(V, name + "_body")(body)
         except V.Invalid as e:
             raise Reply(422, "validation_failed", str(e))
         key = headers.get("Idempotency-Key")
@@ -199,7 +209,10 @@ class Service:
             raise Reply(409, "idempotency_key_reuse", "this key was used for a different request")
         # 6. stale_time, then 7. the state the request needs
         op = None
-        if args["day"] < st.high:
+        lowest = st.high
+        if name == "scan":   # stage-4 "Late scans"; never before an imported document's day
+            lowest = max(st.high - LATE_DAYS, st.late_floor)
+        if args["day"] < lowest:
             status, resp = err(409, "stale_time", "day is lower than the highest accepted day")
         else:
             try:
@@ -269,11 +282,17 @@ class Service:
         except Exception:  # a document we did not produce
             return err(422, "validation_failed", "not an export of this service")
         records = doc["records"]
+        extra = []
+        if doc["format"] in (STAGE2_FORMAT, STAGE1_FORMAT):
+            # Its history is not read back (L148, L149).
+            extra.append({"op": {"op": "floor", "value": st.high}})
         if doc["format"] != EXPORT_FORMAT:
-            # An older stage's document: its history is not read back (L148, L149).
-            floor = {"op": {"op": "floor", "value": st.high}}
-            st.apply(floor["op"])
-            records = records + [floor]
+            # An older stage's document has no history to rewrite: no scan dated before its
+            # highest day, and `known` from that day on (L183, L184).
+            extra.append({"op": {"op": "late_floor", "value": st.high}})
+        for r in extra:
+            st.apply(r["op"])
+        records = records + extra
         self.journal.replace(records)
         self.records = records
         self.state = st
@@ -282,6 +301,7 @@ class Service:
     # ------------------------------------------------------------ reads
 
     def q_get_advisory(self, st, caller, kind, ids, query):
+        self._no_known(query)
         return 200, {"advisory": st.advisories[ids["a"]].to_json()}
 
     @staticmethod
@@ -301,6 +321,27 @@ class Service:
         return params
 
     @staticmethod
+    def _no_known(query):
+        """`known` is read only by /exposures and /summary (L173)."""
+        if any(k == "known" for k, _v in parse_qsl(query, keep_blank_values=True)):
+            raise Reply(422, "validation_failed", "unknown query parameter 'known'")
+
+    @staticmethod
+    def _known(st, params, as_of):
+        """`known` (stage-4 "Reading what was known"): with `as_of`, a day from `as_of` (and
+        an imported document's highest day) to the highest accepted day. Returns the cut:
+        the seq of the first op accepted with a later day, or None when that is no op."""
+        if "known" not in params:
+            return None
+        s = params["known"]
+        if as_of is None or not (s.isascii() and s.isdigit()) or \
+                not (max(as_of, st.late_floor) <= int(s) <= st.high):
+            raise Reply(422, "validation_failed",
+                        "known needs as_of and must be a day from as_of (and %d) to %d"
+                        % (st.late_floor, st.high))
+        return st.cut_for(int(s))
+
+    @staticmethod
     def _as_of(st, params):
         """`as_of` (stage-3 "Reading the past"): a day from the floor to the highest accepted."""
         if "as_of" not in params:
@@ -312,6 +353,7 @@ class Service:
         return int(s)
 
     def q_get_deployment(self, st, caller, kind, ids, query):
+        self._no_known(query)
         d = self._as_of(st, self._query(query, None))
         dep = st.deployments[ids["d"]]
         if d is None or d == st.high:
@@ -319,7 +361,15 @@ class Service:
         return 200, {"deployment": dep.json_at(d)}
 
     def q_summary(self, st, caller, kind, ids, query):
-        d = self._as_of(st, self._query(query, None))
+        params = self._query(query, None)
+        d = self._as_of(st, params)
+        cut = self._known(st, params, d)
+        if cut is not None:
+            key = (d, int(params["known"]))
+            cached = st.known_summaries.get(key)
+            if cached is None:
+                cached = st.known_summaries[key] = st.summary_at(d, cut)
+            return 200, dict(cached)
         if d is None or d == st.high:
             return 200, st.summary()
         cached = st.past_summaries.get(d)
@@ -328,7 +378,8 @@ class Service:
         return 200, dict(cached)
 
     def q_exposures(self, st, caller, kind, ids, query):
-        params = self._query(query, ("deployment_id", "limit", "after", "ecosystem", "as_of"))
+        params = self._query(query, ("deployment_id", "limit", "after", "ecosystem", "as_of",
+                                     "known"))
         limit = 100
         if "limit" in params:
             s = params["limit"]
@@ -347,7 +398,8 @@ class Service:
                 raise Reply(422, "validation_failed", "after must be <deployment_id>/<advisory_id>")
             after = (parts[0], parts[1])
         as_of = self._as_of(st, params)
-        if as_of == st.high:
+        cut = self._known(st, params, as_of)
+        if as_of == st.high and cut is None:
             as_of = None
         if "deployment_id" in params:
             did = params["deployment_id"]
@@ -367,8 +419,7 @@ class Service:
             if as_of is None:
                 opened = st.open[did]
             else:
-                opened = {e.advisory_id: e for e in st.deployments[did].exposures
-                          if e.open_at(as_of)}
+                opened = st.exposures_at(did, as_of, cut)
             if not opened:
                 continue
             for aid in sorted(opened):
@@ -380,7 +431,7 @@ class Service:
                     more = True
                     break
                 out.append(st.exposure_json(opened[aid]) if as_of is None
-                           else st.exposure_json_at(opened[aid], as_of))
+                           else st.exposure_json_at(opened[aid], as_of, cut))
             if more:
                 break
         return 200, {"exposures": out, "has_more": more}
@@ -429,17 +480,56 @@ class Service:
         st.apply(op)
         return 201, {"advisory": st.advisories[a["advisory_id"]].to_json()}, op
 
+    @staticmethod
+    def _not_withdrawn(adv):
+        if adv.withdrawn_day is not None:
+            raise Reply(409, "withdrawn", "this advisory has been withdrawn")
+
     def m_exploited(self, st, caller, ids, a):
         adv = st.advisories[ids["a"]]
+        self._not_withdrawn(adv)
         if adv.exploited_day is not None:
             raise Reply(409, "already_exploited", "advisory already flagged exploited")
+        if "since" in a and a["since"] < adv.published_day:
+            raise Reply(409, "before_publication", "since is before the advisory was published")
         op = {"op": "exploited", "advisory_id": adv.advisory_id, "day": a["day"]}
+        if "since" in a:
+            op["since"] = a["since"]
         st.apply(op)
         return 200, {"advisory": adv.to_json()}, op
 
+    def m_amend(self, st, caller, ids, a):
+        adv = st.advisories[ids["a"]]
+        self._not_withdrawn(adv)
+        op = dict(a, op="amend", advisory_id=adv.advisory_id)
+        st.apply(op)
+        return 200, {"advisory": adv.to_json()}, op
+
+    def m_withdraw(self, st, caller, ids, a):
+        adv = st.advisories[ids["a"]]
+        self._not_withdrawn(adv)
+        op = {"op": "withdraw", "advisory_id": adv.advisory_id, "day": a["day"]}
+        st.apply(op)
+        return 200, {"advisory": adv.to_json()}, op
+
+    def m_accept(self, st, caller, ids, a):
+        dep = st.deployments.get(a["deployment_id"])
+        if dep is None or (caller.startswith("team:") and caller != "team:" + dep.team_id):
+            raise Reply(404, "not_found", "unknown deployment")
+        if a["advisory_id"] not in st.open[dep.deployment_id]:
+            raise Reply(409, "not_exposed", "the deployment has no open exposure to this advisory")
+        op = dict(a, op="accept")
+        st.apply(op)
+        return 201, {"acceptance": {"deployment_id": a["deployment_id"],
+                                    "advisory_id": a["advisory_id"],
+                                    "from": a["day"], "until": a["until"]}}, op
+
     def m_scan(self, st, caller, ids, a):
         for p in a["packages"]:
-            if st.released((p["ecosystem"], p["package"]), vkey(p["ecosystem"], p["version"])) is None:
+            pk = (p["ecosystem"], p["package"])
+            vk = vkey(p["ecosystem"], p["version"])
+            # Nothing runs a release before it exists, so a late scan cannot name one (L170).
+            if st.released(pk, vk) is None or st.release_day[pk][vk] > a["day"]:
                 raise Reply(409, "unknown_release",
                             "%s %s has not been released" % (p["package"], p["version"]))
         op = {"op": "scan", "deployment_id": ids["d"], "packages": a["packages"], "day": a["day"]}
@@ -491,6 +581,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def setup(self):
+        super().setup()
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
     def _body(self):
         if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
             chunks = []
@@ -536,9 +630,12 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(obj, Raw):
             self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
+        # Headers and body leave in one send (L189): split sends meet the client's delayed
+        # ACK under Nagle's algorithm and cost ~40 ms on a kept-alive connection.
+        self._headers_buffer.append(b"\r\n")
         if data and self.command != "HEAD":
-            self.wfile.write(data)
+            self._headers_buffer.append(data)
+        self.flush_headers()
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _serve
 

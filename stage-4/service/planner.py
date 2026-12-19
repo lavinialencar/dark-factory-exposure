@@ -296,13 +296,16 @@ class Plan:
 
 def sorted_exposures(state, day, plan):
     """Open exposures on plannable deployments, by weight on the day (highest first),
-    then deployment_id, then advisory_id (§14)."""
+    then deployment_id, then advisory_id (§14). An exposure accepted on the day is left off:
+    rule 4 does not count it and the starting policy passes it over (stage 4)."""
     items = []
     for did in state.dep_order:
         opened = state.open[did]
         if not opened or not plan.plannable(did):
             continue
         for aid, exp in opened.items():
+            if state.accepts and state.accepted_until(did, aid, day) is not None:
+                continue
             items.append((-state.weight(exp, day), did, aid))
     items.sort()
     return [(did, aid) for _w, did, aid in items]
@@ -397,21 +400,27 @@ def _gap(dep, day):
     return 30
 
 
-def _cost(adv, crit, fix_by, day, horizon):
+def _cost(adv, crit, fix_by, day, horizon, accepted=None):
     """Weight an exposure accrues over [day, day + horizon) if left open (§11).
 
     The x10 factor counts only once the advisory is flagged exploited.
-    w(t) = crit * severity * (1 + 9[exploited by t]) * (1 + 4[t > fix_by]).
+    w(t) = crit * severity * (1 + 9[exploited by t]) * (1 + 4[t > fix_by]), and 0 on a day
+    the pair is accepted: every acceptance starts by the plan's day, so those are the days
+    up to `accepted` (the highest `until` covering the plan's day, or None).
     """
     end = day + horizon
+    start = day if accepted is None else max(day, accepted + 1)
 
-    def from_(x):  # days t in [day, end) with t >= x
-        return min(horizon, max(0, end - max(x, day)))
+    def from_(x):  # days t in [start, end) with t >= x
+        return max(0, end - max(x, start))
 
+    base = from_(start)
+    if base == 0:
+        return 0
     ex = from_(adv.exploited_day) if adv.exploited_day is not None else 0
     od = from_(fix_by + 1)
     both = from_(max(adv.exploited_day, fix_by + 1)) if adv.exploited_day is not None else 0
-    return crit * adv.severity * (horizon + 9 * ex + 4 * od + 36 * both)
+    return crit * adv.severity * (base + 9 * ex + 4 * od + 36 * both)
 
 
 # Exposures a version would newly open count this many times their weight.
@@ -480,13 +489,16 @@ def plan_default(state, day, slots):
         exps = pairs.get((did, pk), {})
         inside_v = state.inside_set(pk, vk)
         v = 0
+        accepts = state.accepts
         for aid, exp in exps.items():
             if aid not in inside_v:
-                v += _cost(state.advisories[aid], crit, exp.fix_by, day, h)
+                acc = state.accepted_until(did, aid, day) if accepts else None
+                v += _cost(state.advisories[aid], crit, exp.fix_by, day, h, acc)
         for aid in inside_v:
             if aid not in exps:
                 adv = state.advisories[aid]
-                v -= OPEN_PENALTY * _cost(adv, crit, fix_by_for(day, adv.severity), day, h)
+                acc = state.accepted_until(did, aid, day) if accepts else None
+                v -= OPEN_PENALTY * _cost(adv, crit, fix_by_for(day, adv.severity), day, h, acc)
         net_cache[key] = v
         return v
 

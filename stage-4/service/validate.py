@@ -275,8 +275,40 @@ def freeze_body(b):
 
 
 def exploited_body(b):
+    """A flag (§7), optionally with `since`: 0 to the flag's day (stage-4 "Exploits found late")."""
+    obj(b, ("day",), ("since",))
+    out = {"day": day(b["day"])}
+    if "since" in b:
+        out["since"] = int_range(b["since"], 0, out["day"], "since")
+    return out
+
+
+def amend_body(b, eco):
+    """An amendment: day and at least one of ranges (in the advisory's ecosystem) and
+    severity, each as in §7 (stage-4 "Amendments and withdrawals")."""
+    obj(b, ("day",), ("ranges", "severity"))
+    if "ranges" not in b and "severity" not in b:
+        raise Invalid("an amendment needs ranges or severity")
+    out = {"day": day(b["day"])}
+    if "ranges" in b:
+        out["ranges"] = ranges(b["ranges"], eco)
+    if "severity" in b:
+        out["severity"] = int_range(b["severity"], 0, 100, "severity")
+    return out
+
+
+def withdraw_body(b):
     obj(b, ("day",))
     return {"day": day(b["day"])}
+
+
+def accept_body(b):
+    """An acceptance (stage-4 "Accepted risk"): until is a day, at least `day`."""
+    obj(b, ("deployment_id", "advisory_id", "until", "day"))
+    d = day(b["day"])
+    return {"deployment_id": ident(b["deployment_id"], "deployment_id"),
+            "advisory_id": ident(b["advisory_id"], "advisory_id"),
+            "until": int_range(b["until"], d, None, "until"), "day": d}
 
 
 def scan_body(b):
