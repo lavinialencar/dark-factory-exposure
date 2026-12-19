@@ -36,6 +36,7 @@ def slot_of(did, pk, vk):
 COMPLETE_NODES = 20000     # per exposure, exhaustive search for rule 4
 MEND_NODES = 500           # per (deployment, package), shared breadth-first search for small valid sets
 MEND_SIZE = 4              # most upgrades in a set the default policy values
+MEND_NEWEST = 0            # 1: the default policy's set search tries newer versions first
 MEND_TRIES = 6             # set searches per (deployment, package) in the default policy
 
 
@@ -129,13 +130,15 @@ class Plan:
 
     # ---------------------------------------------------------------- searches
 
-    def _options_for(self, did, chosen, problem):
+    def _options_for(self, did, chosen, problem, newest_first=False):
         holder, dpk, lo, hi = problem
         opts = []
         if dpk not in chosen:
-            opts += [(dpk, vk) for vk, _t in self.newer(did, dpk) if inside(vk, lo, hi)]
+            o = [(dpk, vk) for vk, _t in self.newer(did, dpk) if inside(vk, lo, hi)]
+            opts += o[::-1] if newest_first else o
         if holder not in chosen:
-            opts += [(holder, vk) for vk, _t in self.newer(did, holder)]
+            o = [(holder, vk) for vk, _t in self.newer(did, holder)]
+            opts += o[::-1] if newest_first else o
         return opts
 
     def closing_set(self, did, pk, targets):
@@ -200,8 +203,14 @@ class Plan:
             if max_size is not None and len(chosen) >= max_size:
                 self.cut = True
                 continue
+            # Nodes past the budget could never be visited: do not queue them.
+            room = budget - len(queue)
             for p, vk in self._options_for(did, chosen, problem):
+                if room <= 0:
+                    self.cut = True
+                    break
                 queue.append(({**chosen, p: vk},))
+                room -= 1
         return None
 
     def fewest_sets(self, did, pk, roots, max_size, nodes, want):
@@ -231,8 +240,12 @@ class Plan:
                 continue
             if len(chosen) >= max_size:
                 continue
-            for p, vk in self._options_for(did, chosen, problem):
+            room = budget - len(queue)
+            for p, vk in self._options_for(did, chosen, problem, MEND_NEWEST):
+                if room <= 0:
+                    break
                 queue.append((root, {**chosen, p: vk}))
+                room -= 1
         return out
 
     def complete(self, order=None):

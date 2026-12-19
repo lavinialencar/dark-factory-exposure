@@ -4,6 +4,7 @@ Start: python3 -u main.py   (env PORT, default 8080; DATA_DIR, default /data;
                               PLAN_POLICY=start selects the §14 starting policy)
 """
 
+import gc
 import hashlib
 import json
 import os
@@ -98,6 +99,10 @@ class Service:
         self.state = State()
         for r in self.records:
             self._replay(self.state, r)
+        # The state is millions of long-lived objects. A full garbage collection walks all
+        # of them and can land on any request, so whatever survives a state change is moved
+        # out of the collector's sight (reference counting still frees it when it goes).
+        gc.freeze()
 
     @staticmethod
     def _replay(st, r):
@@ -126,7 +131,10 @@ class Service:
         name = OPEN_ROUTES.get((method, tuple(segs)))
         if name is not None:
             with self.lock:
-                return getattr(self, "h_" + name)(raw)
+                try:
+                    return getattr(self, "h_" + name)(raw)
+                finally:
+                    gc.freeze()
         if any(match(segs, p) is not None for _m, p, *_ in ROUTES) or \
                 any(k[1] == tuple(segs) for k in OPEN_ROUTES):
             route = None
@@ -145,6 +153,9 @@ class Service:
                 return self._run(name, kinds, idem, ids, path, query, headers, raw)
             except Reply as e:
                 return err(e.status, e.code, e.message)
+            finally:
+                if idem:
+                    gc.freeze()
 
     def _run(self, name, kinds, idem, ids, path, query, headers, raw):
         st = self.state
