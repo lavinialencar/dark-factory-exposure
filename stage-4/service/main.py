@@ -104,12 +104,35 @@ class Service:
         self.journal = Journal(data_dir)
         self.records = self.journal.load()
         self.state = State()
-        for r in self.records:
-            self._replay(self.state, r)
+        gc.disable()   # replay builds only long-lived objects; collecting finds nothing
+        try:
+            for r in self.records:
+                self._replay(self.state, r)
+        finally:
+            gc.enable()
+        self.state.warm = True
+        self._warm_past(self.state)
         # The state is millions of long-lived objects. A full garbage collection walks all
         # of them and can land on any request, so whatever survives a state change is moved
         # out of the collector's sight (reference counting still frees it when it goes).
         gc.freeze()
+
+    def _warm_past(self, st):
+        """After a replay, work out the past days' summary parts in the background, one
+        deployment at a time under the lock, so reads of the past soon cost little. Stops
+        when the state is replaced (reset, import)."""
+        def run():
+            for did in st.dep_order:
+                with self.lock:
+                    if self.state is not st:
+                        return
+                    st.warm_dep(did)
+                # A released lock is not handed over: let waiting requests take it first.
+                time.sleep(0.002)
+            with self.lock:
+                if self.state is st:
+                    gc.freeze()
+        threading.Thread(target=run, daemon=True).start()
 
     @staticmethod
     def _replay(st, r):
@@ -250,6 +273,7 @@ class Service:
         op = dict(args, op="reset")
         st = State()
         st.apply(op)
+        st.warm = True
         records = [{"op": op}]
         self.journal.replace(records)
         self.records = records
@@ -275,12 +299,17 @@ class Service:
                     doc["checksum"] != self._checksum(doc["records"], salt):
                 raise V.Invalid("export document checksum does not match")
             st = State()
-            for r in doc["records"]:
-                self._replay(st, r)
+            gc.disable()   # as at start: the replay builds only long-lived objects
+            try:
+                for r in doc["records"]:
+                    self._replay(st, r)
+            finally:
+                gc.enable()
         except V.Invalid as e:
             return err(422, "validation_failed", str(e))
         except Exception:  # a document we did not produce
             return err(422, "validation_failed", "not an export of this service")
+        st.warm = True
         records = doc["records"]
         extra = []
         if doc["format"] in (STAGE2_FORMAT, STAGE1_FORMAT):
@@ -296,6 +325,7 @@ class Service:
         self.journal.replace(records)
         self.records = records
         self.state = st
+        self._warm_past(st)
         return 204, None
 
     # ------------------------------------------------------------ reads
@@ -372,10 +402,7 @@ class Service:
             return 200, dict(cached)
         if d is None or d == st.high:
             return 200, st.summary()
-        cached = st.past_summaries.get(d)
-        if cached is None:
-            cached = st.past_summaries[d] = st.summary_at(d)
-        return 200, dict(cached)
+        return 200, st.summary_at(d)
 
     def q_exposures(self, st, caller, kind, ids, query):
         params = self._query(query, ("deployment_id", "limit", "after", "ecosystem", "as_of",
@@ -411,6 +438,7 @@ class Service:
             dep_ids = st.teams.get(caller[5:], [])
         else:
             dep_ids = st.dep_order
+        late = st.late_deps(cut, as_of) if cut is not None else None
         out = []
         more = False
         for did in dep_ids:
@@ -419,7 +447,7 @@ class Service:
             if as_of is None:
                 opened = st.open[did]
             else:
-                opened = st.exposures_at(did, as_of, cut)
+                opened = st.exposures_at(did, as_of, cut, late)
             if not opened:
                 continue
             for aid in sorted(opened):
