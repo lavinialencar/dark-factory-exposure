@@ -48,9 +48,10 @@ class Requires(T):
 
     def test_L128_wrong_types_are_422(self):
         good = entry()
-        for bad in (None, "x", 1, True, {"package": "libz", "range": {"introduced": None, "fixed": None}},
-                    [None], ["libz"], [1], [[]], [good, None], [True]):
+        for bad in ("x", 1, True, {"package": "libz", "range": {"introduced": None, "fixed": None}},
+                    [None], ["libz"], [1], [[]], [good, None], [True], 0, False, "", {}):
             self.s(put(rel_body("wren", "app", "1.0.0", bad)), 422, "validation_failed")
+        self.s(put({"ecosystem": "wren", "package": "app", "version": "1.0.0", "day": 0, "requires": None}), 422, "validation_failed")
 
     def test_L128_entry_fields(self):
         base = entry("libz", "1.0.0", "2.0.0")
