@@ -227,3 +227,6 @@ strictest reading where the spec is silent; the reason follows the line.
 
 ### Delivery
 - L153 [S] stage-3/ complete: own Dockerfile, RUN.md, source, dashboard still working (L116–L124, exposure rows unaffected by via); no .git; clean-clone build.
+
+### Open risks recorded by lead
+- R1 stage-2/RUN.md line 9 says `cd stage-1` (copied from stage 1). The harness builds stage-2/Dockerfile directly, so checks are unaffected, but a person following RUN.md by hand builds the stage-1 service. Found by surface after stage 2 was frozen and stage-3.md opened; left unedited per the freeze rule. From stage 3 on, the delivery line passes only when RUN.md is run literally from a fresh clone and starts that stage's service.
