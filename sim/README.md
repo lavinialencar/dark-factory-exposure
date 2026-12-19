@@ -127,3 +127,16 @@ x (5 if d > fix_by, fix_by from the severity on d) and 0 on a day the exposure i
 | shared | 71.10 |
 | staggered | 71.15 |
 | interrupted | 66.90 |
+
+### Stage 4 candidate 7a12204: HTTP + audit, real 1 s limit, seeds 0-5, 1-minute load 2.5-3.5
+
+| profile | default vs start | slowest request | full volume (seed 0): slowest plan / other |
+|---|---|---|---|
+| standard | 57.23 | 0.34 s | 0.156 s / 0.149 s |
+| shared | 71.10 | 0.22 s | 0.138 s / 0.209 s |
+| staggered | 71.15 | 0.21 s | 0.166 s / 0.064 s |
+| interrupted | 66.90 | 0.32 s | 0.175 s / 0.027 s |
+
+Losses for start and default are identical to 3d57277 on all 48 runs (planner.py unchanged).
+Exploitation-term patch (lik_planner.patch, LIK_WEIGHT 0.5) on 3d57277: total loss -1.6% / -0.7%
+/ -2.3% / -1.8%, worse on 6 of 24 quarters; below lead's 3% bar, not proposed.

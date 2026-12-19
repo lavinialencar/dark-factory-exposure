@@ -1,0 +1,63 @@
+--- /tmp/opt-svc-BdrM/svc_3d57277/stage-4/service/planner.py	2026-12-19 06:46:40
++++ /tmp/opt-svc-BdrM/lik/planner.py	2026-12-19 08:26:28
+@@ -420,9 +420,59 @@
+     ex = from_(adv.exploited_day) if adv.exploited_day is not None else 0
+     od = from_(fix_by + 1)
+     both = from_(max(adv.exploited_day, fix_by + 1)) if adv.exploited_day is not None else 0
+-    return crit * adv.severity * (base + 9 * ex + 4 * od + 36 * both)
++    total = base + 9 * ex + 4 * od + 36 * both
++    if LIK_WEIGHT and adv.exploited_day is None:
++        total += _lik_extra(adv.published_day, adv.likelihood, day, start, end, fix_by)
++    return crit * adv.severity * total
++
++
++import math as _math, os as _os  # noqa: E402
++# Unflagged advisories count this share of the expected extra x10 weight from exploitation
++# that may already have begun (late flags) or begin within the horizon.
++LIK_WEIGHT = float(_os.environ.get("LIK_WEIGHT", "0.5"))
++LATE_FLAG_SHARE, LATE_FLAG_DAYS = 0.35, 7
++_PX = {}
++_Q = _math.exp(-0.1)
++
++
++def _lik_extra(pub, lik, d, start, end, fix_by):
++    """9 * LIK_WEIGHT * sum over t in [start, end) of P(exploited by t | no flag by d), times 5
++    after fix_by. Cached for the current day only."""
++    if _PX.get("day") != d:
++        _PX.clear()
++        _PX["day"] = d
++    k = (pub, lik, start, end, fix_by)
++    got = _PX.get(k)
++    if got is None:
++        got = _PX[k] = 9 * LIK_WEIGHT * sum(
++            _p_exploited(pub, lik, d, t) * (5 if t > fix_by else 1) for t in range(start, end))
++    return got
+ 
+ 
++def _p_exploited(pub, lik, d, t):
++    """P(exploited by day t | no flag seen by day d), with exploitation per world_1 (probability
++    likelihood per mille, on day pub + 1 + floor(Exp(mean 10))) and a share of flags sent up to
++    LATE_FLAG_DAYS days late. Closed form: geometric sums plus at most LATE_FLAG_DAYS terms."""
++    if lik <= 0:
++        return 0.0
++    L = lik / 1000
++
++    def mass(lo, hi):  # P(exploitation day in [lo, hi]), days >= pub + 1
++        lo = max(lo, pub + 1)
++        return L * (_Q ** (lo - pub - 1) - _Q ** (hi - pub)) if hi >= lo else 0.0
++
++    pending = 0.0      # exploited by d, flag still due
++    pending_t = 0.0    # the same, exploited by t too
++    for e in range(max(pub + 1, d - LATE_FLAG_DAYS + 1), d + 1):
++        f = mass(e, e) * LATE_FLAG_SHARE * (LATE_FLAG_DAYS - (d - e)) / LATE_FLAG_DAYS
++        pending += f
++        if e <= t:
++            pending_t += f
++    nf = 1.0 - mass(pub + 1, d) + pending
++    both = pending_t + (mass(d + 1, t) if t > d else 0.0)
++    return both / nf if nf > 0 else 0.0
++
++
+ # Exposures a version would newly open count this many times their weight.
+ OPEN_PENALTY = 3
+ # Longest backlog horizon, in days.

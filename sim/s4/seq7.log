@@ -1,0 +1,17 @@
+12:47:06 load 3.11, go
+12:52:04 standard base done, load { 2.97 3.25 3.46 }
+12:52:05 load 2.97, go
+12:57:00 shared base done, load { 3.52 3.49 3.50 }
+12:57:00 load 3.52, go
+13:01:40 staggered base done, load { 2.53 3.06 3.30 }
+13:01:40 load 2.53, go
+13:06:36 interrupted base done, load { 3.21 3.14 3.25 }
+13:06:36 load 3.21, go
+svc_7a12204/stage-4/service standard seed 0 default: loss 576263331, slowest plan 0.156s, slowest other 0.149s (/acceptances), 18901 calls, 73s, load 3.2 -> 3.0
+13:07:50 load 2.96, go
+svc_7a12204/stage-4/service shared seed 0 default: loss 455174842, slowest plan 0.138s, slowest other 0.209s (/acceptances), 18656 calls, 70s, load 3.0 -> 3.3
+13:09:01 load 3.29, go
+svc_7a12204/stage-4/service staggered seed 0 default: loss 427020178, slowest plan 0.166s, slowest other 0.064s (/acceptances), 18489 calls, 72s, load 3.3 -> 3.4
+13:10:15 load 3.37, go
+svc_7a12204/stage-4/service interrupted seed 0 default: loss 557662883, slowest plan 0.175s, slowest other 0.027s (/releases), 18179 calls, 74s, load 3.4 -> 3.5
+ALLDONE

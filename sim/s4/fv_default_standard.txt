@@ -1,0 +1,1 @@
+standard seed 0 default: loss 576263331, slowest plan 0.157s, slowest other 0.163s (/acceptances), 18901 calls, 75s, load 2.9 -> 2.9
