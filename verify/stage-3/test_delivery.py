@@ -1,0 +1,128 @@
+"""§2 delivery: L10, L11, L12 (start time); stage 2: L127, stage 3: L153."""
+import pathlib
+import subprocess
+
+from lib import *
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CTX = ROOT / "stage-3"
+IMAGE = os.environ.get("EXPOSURE_IMAGE", "")
+
+
+def docker(*a, timeout=120):
+    return subprocess.run(["docker", *a], capture_output=True, text=True, timeout=timeout)
+
+
+class Delivery(T):
+    RESET = False
+
+    def test_L10_dockerfile_and_run_md_exist(self):
+        self.assertTrue((CTX / "Dockerfile").is_file(), "stage-3/Dockerfile")
+        run = CTX / "RUN.md"
+        self.assertTrue(run.is_file(), "stage-3/RUN.md")
+        text = run.read_text(encoding="utf-8")
+        self.assertIn("docker build", text)
+        self.assertIn("docker run", text)
+        self.assertRegex(text, r"-e PORT=|PORT")
+
+    def test_L10_run_md_commands_build_and_start(self):
+        """The command in RUN.md builds and starts: the runner has built the image from stage-3 and it answered /health."""
+        self.s(get("/health"), 200)
+
+    def test_L127_L153_dockerfile_run_md_and_source_present(self):
+        run = (CTX / "RUN.md").read_text(encoding="utf-8")
+        self.assertRegex(run, r"(?i)dashboard", "RUN.md says how to open the dashboard")
+        self.assertRegex(run, r"/dashboard", "RUN.md names the /dashboard path")
+        self.assertTrue(any(p.suffix in (".py", ".js", ".go", ".rs", ".java", ".ts", ".rb") for p in CTX.rglob("*") if p.is_file()),
+                        "source is in stage-3/")
+
+    def test_L127_L153_no_git_directory_inside(self):
+        found = [str(p) for p in CTX.rglob(".git*") if p.name in (".git",)]
+        self.assertEqual(found, [], "stage-3/ must not contain a .git")
+        self.assertFalse((CTX / ".git").exists())
+
+    def test_L127_L153_builds_from_a_clean_clone(self):
+        """git archive of the committed stage-3/ (no untracked or ignored files) builds and answers /health."""
+        import tempfile
+        tmp = tempfile.mkdtemp(prefix="exposure-clean-")
+        tar = subprocess.run(["git", "-C", str(ROOT), "archive", "HEAD", "stage-3"], capture_output=True)
+        self.assertEqual(tar.returncode, 0, tar.stderr)
+        subprocess.run(["tar", "-x", "-C", tmp], input=tar.stdout, check=True)
+        name, port, tag = "exposure-verify3-clean", 18095, "exposure-verify3-clean"
+        docker("rm", "-f", name)
+        b = docker("build", "-t", tag, str(pathlib.Path(tmp) / "stage-3"), timeout=600)
+        self.assertEqual(b.returncode, 0, b.stderr[-1500:])
+        try:
+            r = docker("run", "-d", "--name", name, "-p", f"{port}:{port}", "-e", f"PORT={port}", tag)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            deadline, st = time.monotonic() + 60, None
+            while time.monotonic() < deadline:
+                try:
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                    c.request("GET", "/health")
+                    st = c.getresponse().status
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            self.assertEqual(st, 200)
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/dashboard")
+            self.assertEqual(c.getresponse().status, 200)
+        finally:
+            docker("rm", "-f", name)
+            docker("rmi", "-f", tag)
+
+    def test_L12_first_healthy_within_60s(self):
+        env = os.environ.get("EXPOSURE_STARTUP_SECONDS")
+        if not env:
+            self.skipTest("service not started by run.py")
+        self.assertLess(float(env), 60.0)
+
+    def test_L11_listens_on_PORT_with_no_network(self):
+        if not IMAGE:
+            self.skipTest("EXPOSURE_IMAGE not set (service not started by run.py)")
+        name, port = "exposure-verify3-nonet", 8093
+        docker("rm", "-f", name)
+        try:
+            r = docker("run", "-d", "--name", name, "--network", "none", "-e", f"PORT={port}", IMAGE)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            deadline, code = time.monotonic() + 60, None
+            probe = f"import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:{port}/health',timeout=3).status)"
+            while time.monotonic() < deadline:
+                state = docker("inspect", "-f", "{{.State.Running}}", name).stdout.strip()
+                self.assertEqual(state, "true", docker("logs", name).stdout + docker("logs", name).stderr)
+                p = docker("run", "--rm", "--network", f"container:{name}", "--entrypoint", "python3", IMAGE, "-c", probe)
+                if p.returncode == 0 and p.stdout.strip() == "200":
+                    code = 200
+                    break
+                time.sleep(1)
+            self.assertEqual(code, 200, "the service did not answer /health on PORT with --network none")
+        finally:
+            docker("rm", "-f", name)
+
+    def test_L11_two_different_ports(self):
+        if not IMAGE:
+            self.skipTest("EXPOSURE_IMAGE not set")
+        names = []
+        try:
+            for port in (18091, 18092):
+                name = f"exposure-verify3-p{port}"
+                names.append(name)
+                docker("rm", "-f", name)
+                r = docker("run", "-d", "--name", name, "-p", f"{port}:{port}", "-e", f"PORT={port}", IMAGE)
+                self.assertEqual(r.returncode, 0, r.stderr)
+            for port in (18091, 18092):
+                deadline = time.monotonic() + 60
+                st = None
+                while time.monotonic() < deadline:
+                    try:
+                        c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                        c.request("GET", "/health")
+                        st = c.getresponse().status
+                        break
+                    except OSError:
+                        time.sleep(0.3)
+                self.assertEqual(st, 200, f"port {port}")
+        finally:
+            for n in names:
+                docker("rm", "-f", n)

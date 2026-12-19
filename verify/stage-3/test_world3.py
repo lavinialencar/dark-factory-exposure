@@ -1,0 +1,100 @@
+"""Quarters played with the kit's stage-3 simulator (kit/challenges/exposure/test/world_3.py) and audited:
+L1-L7, L13, L58-L62, L72-L74, L128-L152: requirements, via, rule 3/4 on sets, reading the past, for every profile. The simulator keeps the truth independently of the service."""
+import json as _json
+import pathlib
+import sys
+
+from lib import *
+
+KIT = pathlib.Path(os.environ.get("EXPOSURE_KIT", pathlib.Path(__file__).resolve().parents[4] / "kit" / "challenges" / "exposure" / "test"))
+FAST = os.environ.get("EXPOSURE_FAST") == "1"
+SEEDS = [int(x) for x in os.environ.get("EXPOSURE_SEEDS", "1,2,3" if not FAST else "1").split(",")]
+BASELINE = os.environ.get("EXPOSURE_BASELINE_URL", "")     # a second service started with PLAN_POLICY=start
+RESULTS = pathlib.Path(__file__).resolve().parent / "world_results.json"
+
+try:
+    sys.path.insert(0, str(KIT))
+    import world_3 as sim
+except Exception as e:           # httpx missing or kit absent
+    sim = None
+    WHY = repr(e)
+
+
+def play(url, seed, profile="standard", days=None, **size):
+    svc = sim.Http(url)
+    try:
+        w = sim.World(sim.make_quarter(seed, profile=profile, **size), svc, 3)
+        w.play()
+        sim.audit(w, days)
+        return {"seed": seed, "loss": w.result.loss, "days": w.result.days, "calls": svc.calls,
+                "slowest": round(svc.slowest, 3)}
+    finally:
+        svc.close()
+
+
+def record(kind, row):
+    try:
+        data = _json.loads(RESULTS.read_text()) if RESULTS.exists() else {}
+    except ValueError:
+        data = {}
+    data.setdefault(kind, []).append(row)
+    RESULTS.write_text(_json.dumps(data, indent=1))
+
+
+PROFILES = ("standard", "shared", "staggered")
+
+
+@unittest.skipIf(sim is None, "kit world_3 not importable (run with kit/.venv/bin/python)")
+class World3(T):
+    RESET = False
+
+    def test_L128_L130_L131_L133_L134_L136_L137_L138_L141_L142_L144_small_quarters_every_day_audit(self):
+        """Every profile, small quarters, reads of the past checked on every day of the quarter."""
+        for profile in PROFILES:
+            for seed in SEEDS:
+                row = play(BASE, seed, profile, "all", deployments=30, teams=4, packages=22, advisories=60, days=30)
+                record("small3", {**row, "profile": profile})
+
+    def test_L136_L137_L138_bundle_profiles_audit(self):
+        for profile in ("shared", "staggered"):
+            for seed in (31, 32):
+                row = play(BASE, seed, profile, None, deployments=60, teams=5, packages=30, advisories=90, days=60)
+                record("bundles", {**row, "profile": profile})
+
+    @unittest.skipIf(FAST, "--fast")
+    def test_L139_L146_default_size_quarters_within_a_second(self):
+        for profile in PROFILES:
+            row = play(BASE, 7, profile, None, deployments=200, teams=8, packages=60, advisories=400, days=90)
+            record("default3", {**row, "profile": profile})
+            self.assertLess(row["slowest"], 1.0, profile)
+
+    @unittest.skipIf(FAST, "--fast")
+    def test_L13_L139_L146_largest_quarters_within_a_second(self):
+        for profile in PROFILES:
+            row = play(BASE, 11, profile, None, **sim.largest(profile))
+            record("largest3", {**row, "profile": profile})
+            self.assertLess(row["slowest"], 1.0, profile)
+
+    @unittest.skipIf(FAST, "--fast")
+    def test_L152_loss_against_the_stage3_starting_policy_every_profile(self):
+        """[verifier threshold] needs EXPOSURE_BASELINE_URL (service with PLAN_POLICY=start). On each profile the
+        service's quarter loss is below the baseline's in total and on a clear majority of seeds."""
+        if not BASELINE:
+            self.skipTest("EXPOSURE_BASELINE_URL not set: losses are recorded in world_results.json only")
+        for profile in PROFILES:
+            wins = ties = 0
+            total_s = total_b = 0
+            rows = []
+            for seed in range(21, 21 + 6):
+                size = dict(deployments=120, teams=8, packages=40, advisories=240, days=60)
+                s = play(BASE, seed, profile, None, **size)
+                b = play(BASELINE, seed, profile, None, **size)
+                rows.append((seed, s["loss"], b["loss"]))
+                total_s += s["loss"]
+                total_b += b["loss"]
+                wins += s["loss"] < b["loss"]
+                ties += s["loss"] == b["loss"]
+            record("loss_vs_baseline3", {"profile": profile, "rows": rows})
+            self.assertLess(total_s, total_b, (profile, rows))
+            self.assertGreaterEqual(wins + ties, len(rows) - 1, (profile, rows))
+            self.assertGreater(wins, len(rows) // 2, (profile, rows))
