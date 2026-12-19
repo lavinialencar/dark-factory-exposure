@@ -29,7 +29,7 @@ rebuilds exactly the same state. Ops written by the stage-1 service carry no `ec
 they mean `plain`.
 """
 
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left, bisect_right, insort
 
 import versions
 
@@ -302,8 +302,10 @@ class State:
         self.requires = {}        # pk -> {version key: [(required pk, low key, high key)]}
         self.floor = 0            # lowest day `as_of` may name (after a stage-1/2 import)
         self.late_floor = 0       # lowest day a scan or `known` may name (after an import)
-        self.contrib = {}         # day < high -> {deployment_id: its part of that day's
+        self.contrib = {}         # op day < high -> {deployment_id: its part of that day's
                                   # summary, as known now}; see summary_at
+        self.op_days = []         # sorted distinct days of accepted ops: the only days whose
+        self.op_day_set = set()   # parts are kept, so the cost never follows the day numbers
         self.warm = False         # work out each day's parts when it becomes past (live)
         self.flags = []           # (seq, advisory_id) of every exploit flag, by seq
         self.known_summaries = {}  # (day, known < high) -> summary (never changes)
@@ -581,6 +583,9 @@ class State:
             self.cur_seq = self.seq
             self.seq += 1
         getattr(self, "_op_" + kind)(op)
+        if "day" in op and op["day"] not in self.op_day_set:
+            self.op_day_set.add(op["day"])
+            insort(self.op_days, op["day"])
         if "day" in op and op["day"] > self.high:
             was = self.high
             self.high = op["day"]
@@ -590,7 +595,7 @@ class State:
                 # The days just passed are now final except for late scans and flags, which
                 # drop only the parts they change: work them out now, so reading the past
                 # stays cheap however many reads come at once.
-                for d in range(max(was, self.floor), self.high):
+                for d in self.past_op_days(max(was, self.floor), self.high):
                     self.summary_at(d)
 
     def _op_reset(self, op):
@@ -698,7 +703,7 @@ class State:
         # A flag dated back changes the past days' parts of the deployments exposed to it.
         exposed = [did for did in self.dep_order
                    if adv.advisory_id in self.deployments[did].exposures]
-        for d in range(adv.exploited_day, self.high):
+        for d in self.past_op_days(adv.exploited_day, self.high):
             part = self.contrib.get(d)
             if part:
                 for did in exposed:
@@ -776,7 +781,7 @@ class State:
                     self._redo_pair(dep, aid, events)
         self.late_scans.append((scan.seq, scan.day, dep.deployment_id, tuple(changed)))
         if changed:
-            for d in range(scan.day, self.high):
+            for d in self.past_op_days(scan.day, self.high):
                 part = self.contrib.get(d)
                 if part:
                     part.pop(dep.deployment_id, None)
@@ -846,7 +851,7 @@ class State:
             flagged = [aid for _s, aid in self.flags[bisect_left(self.flags, (cut,)):]
                        if self.advisories[aid].exploited_day <= d]
         parts = None
-        if d < self.high:
+        if d < self.high and d in self.op_day_set:
             parts = self.contrib.get(d)
             if parts is None:
                 parts = self.contrib[d] = {}
@@ -868,16 +873,21 @@ class State:
         return {"day": d, "open_exposures": n, "overdue": overdue,
                 "exploited_open": exploited, "risk": risk}
 
+    def past_op_days(self, lo, hi):
+        """The op days in [lo, hi), in order."""
+        return self.op_days[bisect_left(self.op_days, lo):bisect_left(self.op_days, hi)]
+
     def warm_dep(self, did):
         """Work out dep's summary parts for every past day (from the as_of floor) in one
         sweep over its exposures: what summary_at keeps, at a fraction of the cost of
         doing it day by day."""
         lo, hi = self.floor, self.high
-        if hi <= lo:
+        days = self.past_op_days(lo, hi)
+        if not days:
             return
         dep = self.deployments[did]
-        size = hi - lo
-        crit = [dep.attrs_at(d)[0] for d in range(lo, hi)]
+        size = len(days)
+        crit = [dep.attrs_at(d)[0] for d in days]
         n = [0] * size
         ov = [0] * size
         ex = [0] * size
@@ -888,14 +898,14 @@ class State:
             exd = adv.exploited_day
             sev = None
             for e in lst:
-                a = max(e.opened_day, lo)
-                b = hi if e.closed_day is None else min(e.closed_day, hi)
+                a = bisect_left(days, max(e.opened_day, lo))
+                b = size if e.closed_day is None else bisect_left(days, min(e.closed_day, hi))
                 if a >= b:
                     continue
                 if sev is None:
-                    sev = [adv.severity_at(d) for d in range(lo, hi)]
-                for d in range(a, b):
-                    i = d - lo
+                    sev = [adv.severity_at(d) for d in days]
+                for i in range(a, b):
+                    d = days[i]
                     n[i] += 1
                     hit = exd is not None and exd <= d
                     if hit:
@@ -909,10 +919,10 @@ class State:
                         ov[i] += 1
                         w *= 5
                     risk[i] += w
-        for i in range(size):
-            parts = self.contrib.get(lo + i)
+        for i, d in enumerate(days):
+            parts = self.contrib.get(d)
             if parts is None:
-                parts = self.contrib[lo + i] = {}
+                parts = self.contrib[d] = {}
             parts[did] = (n[i], ov[i], ex[i], risk[i])
 
     def _part(self, dep, d, exps, cut):
