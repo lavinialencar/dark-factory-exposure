@@ -102,3 +102,28 @@ Raw: `s3/http_f8fec2a_<profile>.{txt,json}`.
 
 Losses for default are identical with PYTHONHASHSEED unset and with PYTHONHASHSEED=7, on all 18 quarters.
 Start matches the reference losses in sim/s3/ref_seeds0-2.txt exactly. No audit breaks.
+
+## Stage 4 (sim/s4)
+
+Loss (spec stage-4 §11 changes, world_4.risk with truth=True): weight(d) = criticality(d) x
+severity on day d x (10 if exploitation truly began <= d, a late flag counting from `since`)
+x (5 if d > fix_by, fix_by from the severity on d) and 0 on a day the exposure is accepted.
+
+- `fake4.py`: in-process stand-in played by world_4 (rules, failed upgrades, late reports,
+  acceptances, truth loss all from the kit). Exposures follow moments: a late scan opens an
+  exposure when the advisory came to cover that version; a version change at a moment the
+  new version is not covered closes the old exposure. `fakecheck.py` compares its open
+  exposures (opened_day, fix_by) with world_4's account every day: no mismatch on 15 quarters.
+- `policies4.start`: L186 (the L151 policy without exposures accepted on the plan's day).
+  Equals builder's PLAN_POLICY=start (3d57277) over HTTP on all 24 quarters, seeds 0-5 x 4 profiles.
+- r1-r4 in-process sweeps were run before the moment fixes, so their start losses are slightly
+  off (relative comparisons between variants still hold); see http_*.txt for real numbers.
+
+### HTTP + audit, seeds 0-5, limit 30 s (machine load 10-35): builder 3d57277 default vs start
+
+| profile | score |
+|---|---|
+| standard | 57.23 |
+| shared | 71.10 |
+| staggered | 71.15 |
+| interrupted | 66.90 |
