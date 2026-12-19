@@ -111,18 +111,28 @@ class Service:
         finally:
             gc.enable()
         self.state.warm = True
-        self._warm_past(self.state)
+        # Before serving (start has a minute): every past day's summary parts.
+        for did in self.state.dep_order:
+            self.state.warm_dep(did)
         # The state is millions of long-lived objects. A full garbage collection walks all
         # of them and can land on any request, so whatever survives a state change is moved
         # out of the collector's sight (reference counting still frees it when it goes).
         gc.freeze()
 
-    def _warm_past(self, st):
+    def _warm_past(self, st, until=None):
         """After a replay, work out the past days' summary parts in the background, one
         deployment at a time under the lock, so reads of the past soon cost little. Stops
         when the state is replaced (reset, import)."""
+        todo = list(st.dep_order)
+        # In the request itself while it is young (an import may take 10 s; reads right
+        # after it then find every part ready), the rest in the background.
+        while todo and until is not None and time.monotonic() < until:
+            st.warm_dep(todo.pop(0))
+        if not todo:
+            return
+
         def run():
-            for did in st.dep_order:
+            for did in todo:
                 with self.lock:
                     if self.state is not st:
                         return
@@ -289,6 +299,7 @@ class Service:
                      "checksum": self._checksum(self.records)}
 
     def h_import_(self, raw):
+        began = time.monotonic()
         try:
             doc = V.parse_json(raw)
             V.obj(doc, ("format", "records", "checksum"))
@@ -325,7 +336,7 @@ class Service:
         self.journal.replace(records)
         self.records = records
         self.state = st
-        self._warm_past(st)
+        self._warm_past(st, began + IMPORT_WARM_SECONDS)
         return 204, None
 
     # ------------------------------------------------------------ reads
@@ -598,6 +609,7 @@ class Service:
 
 
 SERVICE = None
+IMPORT_WARM_SECONDS = 6.0   # an import works out past summary parts until this old
 SLOW_LOG = float(os.environ["SLOW_LOG"]) if os.environ.get("SLOW_LOG") else None
 
 
