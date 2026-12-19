@@ -108,7 +108,7 @@ def main():
         sh("docker", "rm", "-f", NAME, check=False)
         t0 = time.monotonic()
         sh("docker", "run", "-d", "--name", NAME, "-p", f"{args.port}:{args.port}", "-e", f"PORT={args.port}",
-           "--cpus", "2", "--memory", "3g", NAME)
+           "-e", "SLOW_LOG=0.3", "--cpus", "2", "--memory", "3g", NAME)
         os.environ["EXPOSURE_BASE_URL"] = f"http://127.0.0.1:{args.port}"
         os.environ["EXPOSURE_CONTAINER"] = NAME
         os.environ["EXPOSURE_IMAGE"] = NAME
@@ -119,7 +119,7 @@ def main():
         bp = args.port + 1
         sh("docker", "rm", "-f", NAME + "-base", check=False)
         sh("docker", "run", "-d", "--name", NAME + "-base", "-p", f"{bp}:{bp}", "-e", f"PORT={bp}",
-           "-e", "PLAN_POLICY=start", "-e", "SLOW_LOG=0.2", "--cpus", "2", "--memory", "3g", NAME)
+           "-e", "PLAN_POLICY=start", "-e", "SLOW_LOG=0.3", "--cpus", "2", "--memory", "3g", NAME)
         os.environ["EXPOSURE_BASELINE_URL"] = f"http://127.0.0.1:{bp}"
     faulthandler.register(signal.SIGUSR1, file=open('/tmp/v4-stacks.txt', 'a'), all_threads=True)    # kill -USR1 <pid> dumps every thread's stack
     sys.path.insert(0, str(HERE))
