@@ -120,3 +120,5 @@ strictest reading where the spec is silent; the reason follows the line.
 ### Starting policy (§14)
 - L85 [O] §14 Baseline: candidates = open exposures on in-window deployments that some newer released version would close; rank by weight on that day desc, ties lower deployment_id, then lower advisory_id; for each, if no upgrade yet for (deployment, package), add one to the oldest released newer version outside every range of that advisory; stop at slots or end. Build it as a separate baseline for measurement.
 - L86 [O/B] §11/§14 The service's policy must beat the baseline's quarter loss on many seeds while keeping L3–L6 and L13.
+
+**Stage 1 final: b7232b4.** Verifier 86/86 passing; gate 7/7 planted faults caught; isolated harness s1-gate-final claimed stage 1 (8/8). stage-1/ is frozen from here on.
