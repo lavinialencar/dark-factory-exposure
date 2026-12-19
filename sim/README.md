@@ -1,0 +1,58 @@
+# sim/ — quarter loss measurement (ledger L74, L85, L86)
+
+## Source of truth
+
+The judges' simulator `kit/challenges/exposure/test/world_1.py` and scorer `held.py` are the
+source of truth. `world_run.py` starts local copies of the service (one per `PLAN_POLICY`),
+plays `world_1.make_quarter(seed)` quarters over HTTP with `world_1.World(...).play()`, runs
+`world_1.audit`, and prints the loss, `held.quarter_score(loss, start_loss)` (with the `start`
+policy as `start_loss`) and the slowest request.
+
+```
+kit/.venv/bin/python sim/world_run.py --service stage-1/service \
+    --policies start,default --seeds 0-9 [--sizes largest] [--port 18100]
+```
+
+## Loss, as the spec defines it (§11, with §3, §8, §9, §10)
+
+```
+weight(e, d) = criticality(dep, d) * severity(adv)
+             * (10 if exploited_day(adv) <= d else 1)      # §11
+             * (5  if d > fix_by(e)          else 1)       # §11, §9
+fix_by(e)    = opened_day + 7 | 30 | 90 | 180 for severity >= 90 | 70-89 | 40-69 | < 40   # §9
+loss         = sum over the quarter's days d of sum of weight(e, d) over the exposures e
+               that hold once day d's plan has been carried out               # §11
+```
+
+An exposure holds while the deployment runs the advisory's package at a version inside one of
+its ranges (§1.2). It opens on the day that starts and gets a new fix_by if it reopens (§9).
+`criticality(dep, d)` is the value after changes on or before d (§8). World_1 counts loss on
+what truly runs: a plan's upgrades are applied the same day, and the scanner reports them on
+the next day.
+
+## Own spec-only simulator (secondary)
+
+`core.py`, `gen.py`, `policies.py`, `run.py` is a pure-Python model written from the spec
+text before the judges' simulator was found. It has 11 scenario profiles, including
+adversarial ones (scarce/zero slots, weekly windows, chained ranges that make §14 thrash,
+backports with multi-range advisories, unreleased fixes, drift and changes). It also has a
+rule 3/4 validator on every plan (`core.validate_plan`). `python3 run.py --seeds 30`.
+
+## Policies measured
+
+- `start`: §14 exactly (service `PLAN_POLICY=start`, sim `policies.baseline`).
+- `default`: the service's policy at commit 614b827.
+- `rec_newest` (proposed): see the note to builder in the room and `scratch/service/planner.py`
+  `make_param(tie="newest")`.
+
+## Results (world_1, mean held.quarter_score vs `start`)
+
+| seeds | start | default @614b827 | proposed (= default @353738b) | proposed, penalty 1 |
+|---|---|---|---|---|
+| 0-5   | 0 | 43.68 | 51.97 (6/6 better) | 52.00 |
+| 6-19  | 0 | 43.56 | 52.87 (14/14 better) | 52.74 |
+| largest() 0-1 | 0 | 44.05 | 54.65 | |
+
+Slowest request on any run: 0.39 s (start, local Mac). Audit was clean on every quarter.
+Committed service 353738b reproduces the reference losses exactly (seeds 1-6 checked).
+Raw output: `scratch/r1.json` .. `scratch/r4.txt`, `scratch/r_large.json`.

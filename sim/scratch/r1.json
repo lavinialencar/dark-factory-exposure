@@ -1,0 +1,222 @@
+{
+ "start": [
+  {
+   "seed": 0,
+   "loss": 57315363,
+   "slowest": 0.192,
+   "calls": 5252,
+   "secs": 55.5
+  },
+  {
+   "seed": 1,
+   "loss": 71929400,
+   "slowest": 0.337,
+   "calls": 5206,
+   "secs": 75.0
+  },
+  {
+   "seed": 2,
+   "loss": 71666129,
+   "slowest": 0.388,
+   "calls": 5205,
+   "secs": 65.1
+  },
+  {
+   "seed": 3,
+   "loss": 79355806,
+   "slowest": 0.148,
+   "calls": 5205,
+   "secs": 45.2
+  },
+  {
+   "seed": 4,
+   "loss": 65829032,
+   "slowest": 0.082,
+   "calls": 5337,
+   "secs": 33.4
+  },
+  {
+   "seed": 5,
+   "loss": 69922675,
+   "slowest": 0.126,
+   "calls": 5132,
+   "secs": 33.2
+  }
+ ],
+ "default": [
+  {
+   "seed": 0,
+   "loss": 31565636,
+   "slowest": 0.166,
+   "calls": 4902,
+   "secs": 54.0
+  },
+  {
+   "seed": 1,
+   "loss": 45435290,
+   "slowest": 0.218,
+   "calls": 4801,
+   "secs": 71.0
+  },
+  {
+   "seed": 2,
+   "loss": 41700948,
+   "slowest": 0.279,
+   "calls": 4881,
+   "secs": 64.3
+  },
+  {
+   "seed": 3,
+   "loss": 41739632,
+   "slowest": 0.099,
+   "calls": 4778,
+   "secs": 44.1
+  },
+  {
+   "seed": 4,
+   "loss": 39435449,
+   "slowest": 0.088,
+   "calls": 4934,
+   "secs": 31.8
+  },
+  {
+   "seed": 5,
+   "loss": 34189973,
+   "slowest": 0.062,
+   "calls": 4841,
+   "secs": 29.5
+  }
+ ],
+ "rec": [
+  {
+   "seed": 0,
+   "loss": 30864658,
+   "slowest": 0.215,
+   "calls": 5147,
+   "secs": 55.2
+  },
+  {
+   "seed": 1,
+   "loss": 42220703,
+   "slowest": 0.296,
+   "calls": 5089,
+   "secs": 73.9
+  },
+  {
+   "seed": 2,
+   "loss": 33870027,
+   "slowest": 0.224,
+   "calls": 5070,
+   "secs": 64.9
+  },
+  {
+   "seed": 3,
+   "loss": 39486823,
+   "slowest": 0.137,
+   "calls": 5031,
+   "secs": 44.9
+  },
+  {
+   "seed": 4,
+   "loss": 36222592,
+   "slowest": 0.101,
+   "calls": 5200,
+   "secs": 32.8
+  },
+  {
+   "seed": 5,
+   "loss": 29297623,
+   "slowest": 0.16,
+   "calls": 5019,
+   "secs": 34.8
+  }
+ ],
+ "rec_expl": [
+  {
+   "seed": 0,
+   "loss": 31489100,
+   "slowest": 0.174,
+   "calls": 5177,
+   "secs": 55.2
+  },
+  {
+   "seed": 1,
+   "loss": 45233413,
+   "slowest": 0.182,
+   "calls": 5118,
+   "secs": 74.2
+  },
+  {
+   "seed": 2,
+   "loss": 34821541,
+   "slowest": 0.223,
+   "calls": 5086,
+   "secs": 65.0
+  },
+  {
+   "seed": 3,
+   "loss": 37367777,
+   "slowest": 0.157,
+   "calls": 4991,
+   "secs": 44.7
+  },
+  {
+   "seed": 4,
+   "loss": 35664450,
+   "slowest": 0.113,
+   "calls": 5182,
+   "secs": 32.9
+  },
+  {
+   "seed": 5,
+   "loss": 30848444,
+   "slowest": 0.145,
+   "calls": 5021,
+   "secs": 34.6
+  }
+ ],
+ "rec_newest": [
+  {
+   "seed": 0,
+   "loss": 27714050,
+   "slowest": 0.231,
+   "calls": 5126,
+   "secs": 54.9
+  },
+  {
+   "seed": 1,
+   "loss": 38737118,
+   "slowest": 0.313,
+   "calls": 5042,
+   "secs": 73.4
+  },
+  {
+   "seed": 2,
+   "loss": 33761909,
+   "slowest": 0.288,
+   "calls": 5070,
+   "secs": 65.1
+  },
+  {
+   "seed": 3,
+   "loss": 36725495,
+   "slowest": 0.164,
+   "calls": 5013,
+   "secs": 44.4
+  },
+  {
+   "seed": 4,
+   "loss": 34993411,
+   "slowest": 0.108,
+   "calls": 5146,
+   "secs": 32.9
+  },
+  {
+   "seed": 5,
+   "loss": 27464407,
+   "slowest": 0.168,
+   "calls": 5012,
+   "secs": 34.8
+  }
+ ]
+}
