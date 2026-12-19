@@ -3,6 +3,8 @@
 import json
 import re
 
+import versions
+
 _VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 _PACKAGE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _ID_RE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
@@ -92,10 +94,21 @@ def day(v):
     return int_range(v, 0, None, "day")
 
 
-def version(v, name="version"):
-    if not is_version(v):
-        raise Invalid("%s must be MAJOR.MINOR.PATCH" % name)
+def version(v, name="version", eco="plain"):
+    """Validate version text in ecosystem `eco`; returns the text."""
+    if versions.parse(eco, v) is None:
+        raise Invalid("%s must be a %s version of at most 64 characters" % (name, eco))
     return v
+
+
+def ecosystem(b):
+    """The optional `ecosystem` field of b; absent means plain."""
+    if "ecosystem" not in b:
+        return "plain"
+    e = b["ecosystem"]
+    if type(e) is not str or e not in versions.ECOSYSTEMS:
+        raise Invalid("ecosystem must be one of plain, wren, heron, crane")
+    return e
 
 
 def package(v):
@@ -132,7 +145,7 @@ def windows(v):
     return sorted(v)
 
 
-def ranges(v):
+def ranges(v, eco="plain"):
     if type(v) is not list or not (1 <= len(v) <= 10):
         raise Invalid("ranges must hold 1 to 10 ranges")
     out = []
@@ -140,10 +153,11 @@ def ranges(v):
         obj(r, ("introduced", "fixed"), where="range")
         lo, hi = r["introduced"], r["fixed"]
         if lo is not None:
-            version(lo, "introduced")
+            version(lo, "introduced", eco)
         if hi is not None:
-            version(hi, "fixed")
-        if lo is not None and hi is not None and not version_key(lo) < version_key(hi):
+            version(hi, "fixed", eco)
+        if lo is not None and hi is not None and \
+                not versions.parse(eco, lo) < versions.parse(eco, hi):
             raise Invalid("introduced must be older than fixed")
         out.append({"introduced": lo, "fixed": hi})
     return out
@@ -199,20 +213,37 @@ def reset_body(b):
 
 
 def release_body(b):
-    obj(b, ("package", "version", "day"))
-    return {"package": package(b["package"]), "version": version(b["version"]), "day": day(b["day"])}
+    obj(b, ("package", "version", "day"), ("ecosystem",))
+    eco = ecosystem(b)
+    return {"ecosystem": eco, "package": package(b["package"]),
+            "version": version(b["version"], eco=eco), "day": day(b["day"])}
+
+
+def yank_body(b):
+    return release_body(b)
 
 
 def advisory_body(b):
-    obj(b, ("advisory_id", "package", "ranges", "severity", "likelihood", "day"))
+    obj(b, ("advisory_id", "package", "ranges", "severity", "likelihood", "day"), ("ecosystem",))
+    eco = ecosystem(b)
     return {
         "advisory_id": ident(b["advisory_id"], "advisory_id"),
+        "ecosystem": eco,
         "package": package(b["package"]),
-        "ranges": ranges(b["ranges"]),
+        "ranges": ranges(b["ranges"], eco),
         "severity": int_range(b["severity"], 0, 100, "severity"),
         "likelihood": int_range(b["likelihood"], 0, 1000, "likelihood"),
         "day": day(b["day"]),
     }
+
+
+def freeze_body(b):
+    obj(b, ("deployment_id", "from", "until", "day"))
+    d = day(b["day"])
+    frm = int_range(b["from"], d, None, "from")
+    until = int_range(b["until"], frm, None, "until")
+    return {"deployment_id": ident(b["deployment_id"], "deployment_id"),
+            "from": frm, "until": until, "day": d}
 
 
 def exploited_body(b):
@@ -228,13 +259,14 @@ def scan_body(b):
     seen = set()
     out = []
     for p in pk:
-        obj(p, ("package", "version"), where="package entry")
+        obj(p, ("package", "version"), ("ecosystem",), where="package entry")
+        eco = ecosystem(p)
         package(p["package"])
-        version(p["version"])
-        if p["package"] in seen:
+        version(p["version"], eco=eco)
+        if (eco, p["package"]) in seen:
             raise Invalid("package listed twice")
-        seen.add(p["package"])
-        out.append({"package": p["package"], "version": p["version"]})
+        seen.add((eco, p["package"]))
+        out.append({"ecosystem": eco, "package": p["package"], "version": p["version"]})
     return {"day": day(b["day"]), "packages": out}
 
 

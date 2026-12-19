@@ -1,12 +1,23 @@
-"""Domain state of the Exposure service.
+"""Domain state of the Exposure service (stage 2).
+
+A package is (ecosystem, name). Versions are held as their text (as the request
+wrote it) beside their ecosystem sort key; every comparison and every "same version"
+test uses the key (stage-2 "Versions").
 
 All state changes go through `apply(op)`, which is deterministic: replaying the
-journal of ops rebuilds exactly the same state (spec §2 durability, §13 import).
+journal of ops rebuilds exactly the same state. Ops written by the stage-1 service
+carry no `ecosystem`; they mean `plain` (stage-2 "Upgrades").
 """
 
 from bisect import bisect_right
 
-from validate import version_key
+import versions
+
+_TOP = "\U0010ffff"  # sorts after any version text
+
+
+def vkey(eco, text):
+    return versions.parse(eco, text)
 
 
 def fix_by_for(opened_day, severity):
@@ -20,16 +31,17 @@ def fix_by_for(opened_day, severity):
 
 
 class Advisory:
-    __slots__ = ("advisory_id", "package", "ranges_json", "ranges", "severity",
+    __slots__ = ("advisory_id", "pk", "ranges_json", "ranges", "severity",
                  "likelihood", "published_day", "exploited_day")
 
-    def __init__(self, advisory_id, package, ranges, severity, likelihood, published_day):
+    def __init__(self, advisory_id, pk, ranges, severity, likelihood, published_day):
+        eco = pk[0]
         self.advisory_id = advisory_id
-        self.package = package
+        self.pk = pk
         self.ranges_json = ranges
         self.ranges = [
-            (None if r["introduced"] is None else version_key(r["introduced"]),
-             None if r["fixed"] is None else version_key(r["fixed"]))
+            (None if r["introduced"] is None else vkey(eco, r["introduced"]),
+             None if r["fixed"] is None else vkey(eco, r["fixed"]))
             for r in ranges
         ]
         self.severity = severity
@@ -46,7 +58,8 @@ class Advisory:
     def to_json(self):
         return {
             "advisory_id": self.advisory_id,
-            "package": self.package,
+            "ecosystem": self.pk[0],
+            "package": self.pk[1],
             "ranges": [dict(r) for r in self.ranges_json],
             "severity": self.severity,
             "likelihood": self.likelihood,
@@ -57,7 +70,7 @@ class Advisory:
 
 class Deployment:
     __slots__ = ("deployment_id", "team_id", "criticality", "windows", "window_set",
-                 "packages", "last_scan_day")
+                 "packages", "keys", "last_scan_day", "freezes")
 
     def __init__(self, deployment_id, team_id, criticality, windows):
         self.deployment_id = deployment_id
@@ -65,11 +78,20 @@ class Deployment:
         self.criticality = criticality
         self.windows = sorted(windows)
         self.window_set = frozenset(windows)
-        self.packages = {}  # package -> version string
+        self.packages = {}  # pk -> version text, as the latest scan wrote it
+        self.keys = {}      # pk -> version key
         self.last_scan_day = None
+        self.freezes = []   # (from, until), inclusive
 
-    def in_window(self, day):
-        return (day % 7) in self.window_set
+    def frozen(self, day):
+        for frm, until in self.freezes:
+            if frm <= day <= until:
+                return True
+        return False
+
+    def plannable(self, day):
+        """Rule 3: in its windows and not frozen on `day`."""
+        return (day % 7) in self.window_set and not self.frozen(day)
 
     def to_json(self):
         return {
@@ -77,18 +99,19 @@ class Deployment:
             "team_id": self.team_id,
             "criticality": self.criticality,
             "windows": list(self.windows),
-            "packages": [{"package": p, "version": self.packages[p]} for p in sorted(self.packages)],
+            "packages": [{"ecosystem": pk[0], "package": pk[1], "version": self.packages[pk]}
+                         for pk in sorted(self.packages)],
             "last_scan_day": self.last_scan_day,
         }
 
 
 class Exposure:
-    __slots__ = ("deployment_id", "advisory_id", "package", "version", "opened_day", "fix_by")
+    __slots__ = ("deployment_id", "advisory_id", "pk", "version", "opened_day", "fix_by")
 
-    def __init__(self, deployment_id, advisory_id, package, version, opened_day, fix_by):
+    def __init__(self, deployment_id, advisory_id, pk, version, opened_day, fix_by):
         self.deployment_id = deployment_id
         self.advisory_id = advisory_id
-        self.package = package
+        self.pk = pk
         self.version = version
         self.opened_day = opened_day
         self.fix_by = fix_by
@@ -104,37 +127,43 @@ class State:
         self.teams = {}           # team_id -> sorted list of its deployment ids
         self.deployments = {}     # deployment_id -> Deployment
         self.dep_order = []       # all deployment ids, sorted
-        self.releases = {}        # package -> sorted list of (version key, version string)
-        self.release_set = set()  # (package, version string)
+        self.releases = {}        # pk -> sorted list of (version key, release text)
+        self.release_text = {}    # pk -> {version key: release text}
+        self.yanked = set()       # (pk, version key)
         self.advisories = {}      # advisory_id -> Advisory
-        self.adv_by_pkg = {}      # package -> list of advisory ids
-        self.deps_by_pkg = {}     # package -> set of deployment ids running it
+        self.adv_by_pkg = {}      # pk -> list of advisory ids
+        self.deps_by_pkg = {}     # pk -> set of deployment ids running it
         self.open = {}            # deployment_id -> {advisory_id: Exposure}
         self.plans = {}           # day -> plan json
         self.idem = {}            # (caller id, key) -> stored response record
-        self._inside = {}         # package -> {version string: frozenset(advisory ids containing it)}
+        self._inside = {}         # pk -> {version key: frozenset(advisory ids containing it)}
 
     # ------------------------------------------------------------ helpers
 
-    def inside_set(self, package, vstr):
-        cache = self._inside.get(package)
+    def inside_set(self, pk, vk):
+        cache = self._inside.get(pk)
         if cache is None:
-            cache = self._inside[package] = {}
-        s = cache.get(vstr)
+            cache = self._inside[pk] = {}
+        s = cache.get(vk)
         if s is None:
-            vk = version_key(vstr)
-            s = frozenset(a for a in self.adv_by_pkg.get(package, ())
+            s = frozenset(a for a in self.adv_by_pkg.get(pk, ())
                           if self.advisories[a].contains(vk))
-            cache[vstr] = s
+            cache[vk] = s
         return s
 
-    def newer_releases(self, package, vstr):
-        """Released versions of `package` strictly newer than vstr, oldest first."""
-        rel = self.releases.get(package)
+    def released(self, pk, vk):
+        """The release text of the same version, or None."""
+        return self.release_text.get(pk, {}).get(vk)
+
+    def newer_releases(self, pk, vk):
+        """Released, not yanked versions of pk strictly newer than vk, oldest first."""
+        rel = self.releases.get(pk)
         if not rel:
             return []
-        i = bisect_right(rel, (version_key(vstr), "￿"))
-        return rel[i:]
+        i = bisect_right(rel, (vk, _TOP))
+        if not self.yanked:
+            return rel[i:]
+        return [r for r in rel[i:] if (pk, r[0]) not in self.yanked]
 
     def weight(self, exp, day):
         adv = self.advisories[exp.advisory_id]
@@ -150,7 +179,8 @@ class State:
         return {
             "deployment_id": exp.deployment_id,
             "advisory_id": exp.advisory_id,
-            "package": exp.package,
+            "ecosystem": exp.pk[0],
+            "package": exp.pk[1],
             "version": exp.version,
             "opened_day": exp.opened_day,
             "fix_by": exp.fix_by,
@@ -158,20 +188,20 @@ class State:
             "overdue": self.high > exp.fix_by,
         }
 
-    def _sync(self, dep, package, day):
-        """Bring dep's exposures on `package` in line with rule 2 as of `day`."""
+    def _sync(self, dep, pk, day):
+        """Bring dep's exposures on package pk in line with rule 2 as of `day`."""
         opened = self.open[dep.deployment_id]
-        vstr = dep.packages.get(package)
-        inside = self.inside_set(package, vstr) if vstr is not None else frozenset()
-        for aid in self.adv_by_pkg.get(package, ()):
+        text = dep.packages.get(pk)
+        inside = self.inside_set(pk, dep.keys[pk]) if text is not None else frozenset()
+        for aid in self.adv_by_pkg.get(pk, ()):
             cur = opened.get(aid)
             if aid in inside:
                 if cur is None:
                     adv = self.advisories[aid]
-                    opened[aid] = Exposure(dep.deployment_id, aid, package, vstr, day,
+                    opened[aid] = Exposure(dep.deployment_id, aid, pk, text, day,
                                            fix_by_for(day, adv.severity))
                 else:
-                    cur.version = vstr
+                    cur.version = text
             elif cur is not None:
                 del opened[aid]
 
@@ -187,9 +217,8 @@ class State:
         self.__init__()
         self.configured = True
         for t in op["teams"]:
-            caller = "team:" + t["team_id"]
             self.teams[t["team_id"]] = []
-            self._give(caller, t["token"])
+            self._give("team:" + t["team_id"], t["token"])
         self._give("feed", op["feed_token"])
         self._give("scanner", op["scanner_token"])
         self._give("ops", op["ops_token"])
@@ -214,23 +243,30 @@ class State:
         self._give(op["caller"], op["token"])
 
     def _op_release(self, op):
-        pkg, v = op["package"], op["version"]
-        rel = self.releases.setdefault(pkg, [])
-        item = (version_key(v), v)
+        pk = (op.get("ecosystem", "plain"), op["package"])
+        text = op["version"]
+        vk = vkey(pk[0], text)
+        rel = self.releases.setdefault(pk, [])
+        item = (vk, text)
         rel.insert(bisect_right(rel, item), item)
-        self.release_set.add((pkg, v))
+        self.release_text.setdefault(pk, {})[vk] = text
+
+    def _op_yank(self, op):
+        pk = (op["ecosystem"], op["package"])
+        self.yanked.add((pk, vkey(pk[0], op["version"])))
 
     def _op_advisory(self, op):
-        adv = Advisory(op["advisory_id"], op["package"], op["ranges"], op["severity"],
+        pk = (op.get("ecosystem", "plain"), op["package"])
+        adv = Advisory(op["advisory_id"], pk, op["ranges"], op["severity"],
                        op["likelihood"], op["day"])
         self.advisories[adv.advisory_id] = adv
-        self.adv_by_pkg.setdefault(adv.package, []).append(adv.advisory_id)
-        self._inside.pop(adv.package, None)
-        for did in sorted(self.deps_by_pkg.get(adv.package, ())):
+        self.adv_by_pkg.setdefault(pk, []).append(adv.advisory_id)
+        self._inside.pop(pk, None)
+        for did in sorted(self.deps_by_pkg.get(pk, ())):
             dep = self.deployments[did]
-            if adv.contains(version_key(dep.packages[adv.package])):
+            if adv.contains(dep.keys[pk]):
                 self.open[did][adv.advisory_id] = Exposure(
-                    did, adv.advisory_id, adv.package, dep.packages[adv.package],
+                    did, adv.advisory_id, pk, dep.packages[pk],
                     op["day"], fix_by_for(op["day"], adv.severity))
 
     def _op_exploited(self, op):
@@ -238,18 +274,22 @@ class State:
 
     def _op_scan(self, op):
         dep = self.deployments[op["deployment_id"]]
-        old = dep.packages
-        new = {p["package"]: p["version"] for p in op["packages"]}
-        dep.packages = new
+        old_text, old_keys = dep.packages, dep.keys
+        new_text, new_keys = {}, {}
+        for p in op["packages"]:
+            pk = (p.get("ecosystem", "plain"), p["package"])
+            new_text[pk] = p["version"]
+            new_keys[pk] = vkey(pk[0], p["version"])
+        dep.packages, dep.keys = new_text, new_keys
         dep.last_scan_day = op["day"]
-        for pkg in set(old) | set(new):
-            holders = self.deps_by_pkg.setdefault(pkg, set())
-            if pkg in new:
+        for pk in set(old_text) | set(new_text):
+            holders = self.deps_by_pkg.setdefault(pk, set())
+            if pk in new_text:
                 holders.add(dep.deployment_id)
             else:
                 holders.discard(dep.deployment_id)
-            if old.get(pkg) != new.get(pkg):
-                self._sync(dep, pkg, op["day"])
+            if old_text.get(pk) != new_text.get(pk) or old_keys.get(pk) != new_keys.get(pk):
+                self._sync(dep, pk, op["day"])
 
     def _op_change(self, op):
         dep = self.deployments[op["deployment_id"]]
@@ -258,6 +298,9 @@ class State:
         if "windows" in op:
             dep.windows = sorted(op["windows"])
             dep.window_set = frozenset(op["windows"])
+
+    def _op_freeze(self, op):
+        self.deployments[op["deployment_id"]].freezes.append((op["from"], op["until"]))
 
     def _op_plan(self, op):
         self.plans[op["day"]] = op["plan"]

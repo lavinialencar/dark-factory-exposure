@@ -1,4 +1,4 @@
-"""Exposure service, stage 1: HTTP API (stdlib only).
+"""Exposure service, stage 2: HTTP API and dashboard (stdlib only).
 
 Start: python3 -u main.py   (env PORT, default 8080; DATA_DIR, default /data;
                               PLAN_POLICY=start selects the §14 starting policy)
@@ -17,16 +17,32 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import validate as V  # noqa: E402
 from planner import make_plan  # noqa: E402
-from state import State  # noqa: E402
+from state import State, vkey  # noqa: E402
+import versions  # noqa: E402
 from store import Journal  # noqa: E402
 
-EXPORT_FORMAT = "exposure-service-export/1"
-EXPORT_SALT = b"exposure-service-export/1:7f3c9a1e5b2d"
+EXPORT_FORMAT = "exposure-service-export/2"
+EXPORT_SALT = b"exposure-service-export/2:c41d8e07a96f"
+# Documents exported by the stage-1 service (stage-2 "Upgrades").
+STAGE1_FORMAT = "exposure-service-export/1"
+STAGE1_SALT = b"exposure-service-export/1:7f3c9a1e5b2d"
+IMPORT_SALTS = {EXPORT_FORMAT: EXPORT_SALT, STAGE1_FORMAT: STAGE1_SALT}
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+                ".png": "image/png", ".ico": "image/x-icon"}
 
 
 class Reply(Exception):
     def __init__(self, status, code, message):
         self.status, self.code, self.message = status, code, message
+
+
+class Raw:
+    """A non-JSON response body."""
+    def __init__(self, data, ctype):
+        self.data, self.ctype = data, ctype
 
 
 def err(status, code, message):
@@ -47,6 +63,8 @@ ROUTES = [
     ("POST", ("plans",), "plan", ("ops",), True),
     ("POST", ("tokens",), "token", ("ops",), True),
     ("GET", ("summary",), "summary", ("ops",), False),
+    ("POST", ("yanks",), "yank", ("feed",), True),
+    ("POST", ("freezes",), "freeze", ("team", "ops"), True),
 ]
 OPEN_ROUTES = {
     ("GET", ("health",)): "health",
@@ -96,6 +114,11 @@ class Service:
         segs = [unquote(s) for s in path.split("/")[1:]]
         if segs == [""]:
             segs = []
+        if method in ("GET", "HEAD") and (segs == ["dashboard"] or
+                                          (len(segs) == 2 and segs[0] == "static")):
+            return self.static("dashboard.html" if segs == ["dashboard"] else segs[1])
+        if segs == ["dashboard"]:
+            return err(405, "method_not_allowed", "method not allowed on this path")
         name = OPEN_ROUTES.get((method, tuple(segs)))
         if name is not None:
             with self.lock:
@@ -177,6 +200,17 @@ class Service:
 
     # ------------------------------------------------------------ open routes
 
+    def static(self, name):
+        """Files of the dashboard page (stage-2 "Dashboard"); flat names only."""
+        ext = os.path.splitext(name)[1].lower()
+        if "/" in name or "\\" in name or name.startswith(".") or ext not in STATIC_TYPES:
+            return err(404, "not_found", "no such file")
+        try:
+            with open(os.path.join(STATIC_DIR, name), "rb") as f:
+                return 200, Raw(f.read(), STATIC_TYPES[ext])
+        except OSError:
+            return err(404, "not_found", "no such file")
+
     def h_health(self, raw):
         return 200, {"status": "ok"}
 
@@ -194,8 +228,9 @@ class Service:
         self.state = st
         return 204, None
 
-    def _checksum(self, records):
-        return hashlib.sha256(EXPORT_SALT + V.canonical(records).encode("ascii")).hexdigest()
+    @staticmethod
+    def _checksum(records, salt=EXPORT_SALT):
+        return hashlib.sha256(salt + V.canonical(records).encode("ascii")).hexdigest()
 
     def h_export(self, raw):
         return 200, {"format": EXPORT_FORMAT, "records": self.records,
@@ -205,9 +240,11 @@ class Service:
         try:
             doc = V.parse_json(raw)
             V.obj(doc, ("format", "records", "checksum"))
-            if doc["format"] != EXPORT_FORMAT or type(doc["records"]) is not list:
+            salt = IMPORT_SALTS.get(doc["format"]) if type(doc["format"]) is str else None
+            if salt is None or type(doc["records"]) is not list:
                 raise V.Invalid("not an export of this service")
-            if type(doc["checksum"]) is not str or doc["checksum"] != self._checksum(doc["records"]):
+            if type(doc["checksum"]) is not str or \
+                    doc["checksum"] != self._checksum(doc["records"], salt):
                 raise V.Invalid("export document checksum does not match")
             st = State()
             for r in doc["records"]:
@@ -240,7 +277,7 @@ class Service:
             raise Reply(422, "validation_failed", "bad query string")
         params = {}
         for k, v in pairs:
-            if k not in ("deployment_id", "limit", "after"):
+            if k not in ("deployment_id", "limit", "after", "ecosystem"):
                 raise Reply(422, "validation_failed", "unknown query parameter %r" % k)
             if k in params:
                 raise Reply(422, "validation_failed", "query parameter %r repeated" % k)
@@ -251,6 +288,11 @@ class Service:
             if not (s.isascii() and s.isdigit()) or not (1 <= int(s) <= 500):
                 raise Reply(422, "validation_failed", "limit must be an integer from 1 to 500")
             limit = int(s)
+        eco = None
+        if "ecosystem" in params:
+            eco = params["ecosystem"]
+            if eco not in versions.ECOSYSTEMS:
+                raise Reply(422, "validation_failed", "ecosystem must be plain, wren, heron or crane")
         after = None
         if "after" in params:
             parts = params["after"].split("/")
@@ -278,6 +320,8 @@ class Service:
             for aid in sorted(opened):
                 if after is not None and (did, aid) <= after:
                     continue
+                if eco is not None and opened[aid].pk[0] != eco:
+                    continue
                 if len(out) == limit:
                     more = True
                     break
@@ -290,11 +334,35 @@ class Service:
     # Each returns (status, response, op); the op has already been applied.
 
     def m_release(self, st, caller, ids, a):
-        if (a["package"], a["version"]) in st.release_set:
+        pk = (a["ecosystem"], a["package"])
+        if st.released(pk, vkey(pk[0], a["version"])) is not None:
             raise Reply(409, "already_released", "this package version is already released")
-        op = {"op": "release", "package": a["package"], "version": a["version"], "day": a["day"]}
+        op = dict(a, op="release")
         st.apply(op)
-        return 201, {"release": {"package": a["package"], "version": a["version"], "day": a["day"]}}, op
+        return 201, {"release": {"ecosystem": a["ecosystem"], "package": a["package"],
+                                 "version": a["version"], "day": a["day"]}}, op
+
+    def m_yank(self, st, caller, ids, a):
+        pk = (a["ecosystem"], a["package"])
+        vk = vkey(pk[0], a["version"])
+        text = st.released(pk, vk)
+        if text is None:
+            raise Reply(409, "unknown_release", "this version has not been released")
+        if (pk, vk) in st.yanked:
+            raise Reply(409, "already_yanked", "this release is already yanked")
+        op = {"op": "yank", "ecosystem": pk[0], "package": pk[1], "version": text, "day": a["day"]}
+        st.apply(op)
+        return 200, {"yank": {"ecosystem": pk[0], "package": pk[1], "version": text,
+                              "day": a["day"]}}, op
+
+    def m_freeze(self, st, caller, ids, a):
+        dep = st.deployments.get(a["deployment_id"])
+        if dep is None or (caller.startswith("team:") and caller != "team:" + dep.team_id):
+            raise Reply(404, "not_found", "unknown deployment")
+        op = dict(a, op="freeze")
+        st.apply(op)
+        return 201, {"freeze": {"deployment_id": a["deployment_id"], "from": a["from"],
+                                "until": a["until"], "day": a["day"]}}, op
 
     def m_advisory(self, st, caller, ids, a):
         if a["advisory_id"] in st.advisories:
@@ -313,7 +381,7 @@ class Service:
 
     def m_scan(self, st, caller, ids, a):
         for p in a["packages"]:
-            if (p["package"], p["version"]) not in st.release_set:
+            if st.released((p["ecosystem"], p["package"]), vkey(p["ecosystem"], p["version"])) is None:
                 raise Reply(409, "unknown_release",
                             "%s %s has not been released" % (p["package"], p["version"]))
         op = {"op": "scan", "deployment_id": ids["d"], "packages": a["packages"], "day": a["day"]}
@@ -393,16 +461,21 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # never leak a stack trace
                 sys.stderr.write("internal error: %r\n" % (e,))
                 status, obj = err(500, "internal", "internal error")
+        ctype = None
         if obj is None:
             data = b""
+        elif isinstance(obj, Raw):
+            data, ctype = obj.data, obj.ctype
         else:
-            data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+            data, ctype = json.dumps(obj, separators=(",", ":")).encode("utf-8"), "application/json"
         self.send_response(status)
-        if obj is not None:
-            self.send_header("Content-Type", "application/json")
+        if ctype is not None:
+            self.send_header("Content-Type", ctype)
+        if isinstance(obj, Raw):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        if data:
+        if data and self.command != "HEAD":
             self.wfile.write(data)
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _serve
