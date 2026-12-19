@@ -45,3 +45,9 @@ any other host.
 Each exposure row also lists the top-level packages it comes in through (`via ...`).
 
 Any other token (unknown, team, feed or scanner) shows an error and no fleet data.
+
+## Determinism
+
+The image sets `PYTHONHASHSEED=0`, so the planner makes the same choices in every
+process. If you run the service outside Docker, set it yourself:
+`PYTHONHASHSEED=0 python3 -u service/main.py`.
