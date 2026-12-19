@@ -185,3 +185,45 @@ strictest reading where the spec is silent; the reason follows the line.
 - L127 [S] stage-2/ is a complete service: own Dockerfile, RUN.md (incl. how to open the dashboard), source; no .git inside; builds from a clean clone.
 
 **Stage 2 final: f69862e (stage-2/ last changed in 3c1e28b).** Verifier 127/127 passing (L13 plan timing fixed 4.5 s → 0.12 s); gate 8/8 planted faults caught; isolated harness s2-gate-final claimed stage 2 (suite 1 8/8, suite 2 12/12); world_2 default 60.4 quarter_score vs start 0 on 20 seeds. stage-2/ is frozen from here on.
+
+## Stage 3 (spec/stage-3.md) — L1–L127 still apply
+
+### Requirements
+- L128 [B] A release may carry `requires`: list of 0–10 entries `{package, range}`; more than 10, wrong types, unknown fields → 422. Package names follow L23; the range follows §3 in the release's ecosystem order (L21, L22, L94: introduced strictly older than fixed; bounds must be versions of that ecosystem).
+- L129 [B] A requirement names a package other than the release's own (same name → 422) and names it at most once per release (repeat → 422). The named package need not be released. Requirements stay in the release's ecosystem.
+- L130 [B] The release record always shows `requires` (`[]` when none), echoing ranges as given; the 201 response and any later record include it.
+- L131 [B] On a deployment, package A requires B when the release of the version A runs (same-version rule) lists B. The requirement holds when the deployment runs B at a version inside the range.
+- L132 [B] **[choice]** `requires` takes part in the idempotency body comparison and in "same release" dedup: re-releasing an equal version with different requires is still 409 already_released.
+
+### Top-level packages and via
+- L133 [B] A package the deployment runs is top-level when no other package it runs requires it (whether or not that requirement holds).
+- L134 [B] Every exposure has `via`: top-level packages that reach the exposure's package by following requirements between packages the deployment runs (edge A→B when A requires B and B is run), including the package itself when top-level; package names only, sorted in package order (code point), no repeats; `[]` when none reaches it (e.g. a requirement cycle).
+- L135 [B] `via` appears wherever an exposure is shown (GET /exposures with or without as_of, ops and team) and follows the latest scan (it can change while the exposure stays open, without changing opened_day/fix_by).
+
+### Plans
+- L136 [B] Rule 3 addition: after all of a deployment's upgrades in the plan are carried out together, every requirement of each upgraded package (its new release's requires) holds, and every requirement on an upgraded package (from any package the deployment runs, at its post-plan version) holds. A requirement on a package the deployment doesn't run does not hold.
+- L137 [B] Rule 4 replaced: fewer than `slots` slots used only when no set of upgrades of one deployment, which rule 3 allows to be added together, would close an open exposure (sets of several upgrades count, as in the spec example).
+- L138 [B] A deployment's upgrades on one day are carried out at the same time (rule 3 is checked on the combined result, not per upgrade).
+- L139 [B] Plan computation stays ≤ 1 s at full volume with requirements (bounded search).
+
+### Reading the past
+- L140 [B] GET /exposures and GET /summary accept `as_of`: integer 0..highest accepted day (digits only); anything else → 422; on /exposures checked after `limit` and `after`.
+- L141 [B] With as_of: state at the end of that day after every request whose day ≤ as_of, nothing later; exposures open at the end of that day with the version and via they had then; exploited = exploited_day ≤ as_of; overdue = as_of > fix_by.
+- L142 [B] Summary with as_of: day = as_of; counts and risk from those exposures with weights on that day (criticality on that day).
+- L143 [B] Other GET /exposures parameters (deployment_id, ecosystem, limit, after) apply as without as_of; team visibility and 404 rules unchanged.
+- L144 [B] GET /deployments/{id}?as_of=: criticality and windows then, packages of the latest scan up to that day, its day as last_scan_day (null if none); same validation as L140.
+- L145 [B] **[choice]** A deployment_id given with as_of is checked against the deployment set (all exist since reset), so an unknown id is still 404; as_of does not hide a deployment.
+- L146 [B] as_of reads stay ≤ 1 s at full volume (180 days).
+
+### Upgrades (state transfer)
+- L147 [B] POST /_test/import also accepts a stage-2 export (frozen stage-2 at f69862e): releases require nothing, ecosystems kept, quarter continues, earlier responses repeat exactly as stored (stage-2 shape).
+- L148 [B] After such an import, as_of below the highest day the document records → 422 (the past before the import is not readable).
+- L149 [B] **[choice]** The same as_of floor applies after importing a stage-1 export (still accepted per L113). Reason: the stage-1 document has no history either.
+- L150 [B] Stage-3 export/import round trip keeps the full history, so as_of answers identically after import; foreign or edited documents of any format → 422, no change.
+
+### Starting policy (stage 3)
+- L151 [O/B] PLAN_POLICY=start: §14 (with stage-2 changes) but an upgrade is added only when rule 3 allows it; its version is the oldest that closes the exposure and that rule 3 allows; exposures no such version closes are passed over; after a walk that adds an upgrade, walk again; when a walk adds nothing, take the first listed exposure that some rule-3-allowed set of its deployment's upgrades would close, add such a set with the fewest upgrades, walk again; stop when there is none.
+- L152 [O/B] Service policy beats stage-3 start on world_3 quarters for every profile (standard, shared, staggered), many seeds, audit clean, ≤ 1 s.
+
+### Delivery
+- L153 [S] stage-3/ complete: own Dockerfile, RUN.md, source, dashboard still working (L116–L124, exposure rows unaffected by via); no .git; clean-clone build.
