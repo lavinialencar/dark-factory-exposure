@@ -56,3 +56,17 @@ rule 3/4 validator on every plan (`core.validate_plan`). `python3 run.py --seeds
 Slowest request on any run: 0.39 s (start, local Mac). Audit was clean on every quarter.
 Committed service 353738b reproduces the reference losses exactly (seeds 1-6 checked).
 Raw output: `scratch/r1.json` .. `scratch/r4.txt`, `scratch/r_large.json`.
+
+## Stage 2 (world_2), `sim/s2/`
+
+`s2/fake.py` is an in-process stand-in service played by `world_2.World`; world_2 still checks
+rules 3/4 in slots and counts truth loss. `s2/policies2.py` holds start (L125) and the group
+planner. Over HTTP + audit (`world_run.py --stage=2`), mean quarter_score vs start:
+
+| seeds | c7a361f (builder's first grouping) | 8eab7d0 (group rule + riders) |
+|---|---|---|
+| 0-7  | 60.17 | 61.09 |
+| 0-19 | | 60.40 (audit clean, slowest 0.29 s) |
+
+Stage-2 start losses over HTTP equal the in-process reference exactly (seeds 0-7).
+A naive stage-1 port scores 53.5 in-process. Raw: `s2/http_c7a361f.json`, `s2/http_8eab7d0.json`.
