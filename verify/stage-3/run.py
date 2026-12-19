@@ -10,6 +10,8 @@ Writes REPORT.md next to this file. Needs docker (unless --url).
 from __future__ import annotations
 
 import argparse
+import faulthandler
+import signal
 import os
 import pathlib
 import re
@@ -41,6 +43,10 @@ class Rec(unittest.TextTestResult):
 
     def startTest(self, test):
         self._t0 = time.monotonic()
+        try:
+            pathlib.Path("/tmp/v3-current-test.txt").write_text(f"{test.id()} since {time.strftime('%H:%M:%S')}\n")
+        except OSError:
+            pass
         super().startTest(test)
 
     def _add(self, test, status, msg=""):
@@ -112,8 +118,9 @@ def main():
         bp = args.port + 1
         sh("docker", "rm", "-f", NAME + "-base", check=False)
         sh("docker", "run", "-d", "--name", NAME + "-base", "-p", f"{bp}:{bp}", "-e", f"PORT={bp}",
-           "-e", "PLAN_POLICY=start", "--cpus", "2", "--memory", "3g", NAME)
+           "-e", "PLAN_POLICY=start", "-e", "SLOW_LOG=0.2", "--cpus", "2", "--memory", "3g", NAME)
         os.environ["EXPOSURE_BASELINE_URL"] = f"http://127.0.0.1:{bp}"
+    faulthandler.register(signal.SIGUSR1, file=open('/tmp/v3-stacks.txt', 'a'), all_threads=True)    # kill -USR1 <pid> dumps every thread's stack
     sys.path.insert(0, str(HERE))
     import lib  # noqa: E402
     if started is not None:

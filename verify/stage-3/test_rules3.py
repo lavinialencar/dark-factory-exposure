@@ -134,9 +134,12 @@ class Rule3(Scen):
         self.runs("d2", [("wren", "app", "1.0.0"), ("wren", "lib", "1.5.0")])        # inside
         self.runs("d3", [("wren", "app", "1.0.0"), ("wren", "lib", "2.0.0")])        # inside
         ups = self.plan_ok(0, 10)
-        self.assertEqual(sorted((u["deployment_id"], u["package"]) for u in ups),
-                         [("d1", "app"), ("d1", "lib"), ("d2", "app"), ("d3", "app")])      # d1: app 2.0.0 needs lib >= 1.5.0 too
-        self.assertEqual({u["package"]: u["version"] for u in ups if u["deployment_id"] == "d1"}, {"app": "2.0.0", "lib": "1.5.0"})
+        # d1: app 2.0.0 needs lib >= 1.5.0 too; which lib version (1.5.0 or 2.0.0) is the planner's choice, and d2/d3 may ride
+        # along on it. Rule 3 and rule 4 are checked by plan_ok; the closure is what is pinned here.
+        by = {(u["deployment_id"], u["package"]): u["version"] for u in ups}
+        for d in ("d1", "d2", "d3"):
+            self.assertEqual(by.get((d, "app")), "2.0.0", f"{d} app stays open: {ups}")
+        self.assertIn(by.get(("d1", "lib")), ("1.5.0", "2.0.0"))
 
     def test_L136_requirement_on_an_upgraded_package_from_a_package_not_upgraded(self):
         self.start(4)

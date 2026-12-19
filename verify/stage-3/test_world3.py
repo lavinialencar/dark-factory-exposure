@@ -98,3 +98,19 @@ class World3(T):
             self.assertLess(total_s, total_b, (profile, rows))
             self.assertGreaterEqual(wins + ties, len(rows) - 1, (profile, rows))
             self.assertGreater(wins, len(rows) // 2, (profile, rows))
+
+    @unittest.skipUnless(FAST, "the full L152 test covers this")
+    def test_L152_fast_one_normal_size_quarter_per_profile_against_the_baseline(self):
+        """--fast: one normal-size, audited quarter per profile against the start-policy baseline (lead's decision)."""
+        if not BASELINE:
+            self.skipTest("EXPOSURE_BASELINE_URL not set")
+        rows = {}
+        for profile in PROFILES:
+            s = play(BASE, 21, profile, None)
+            b = play(BASELINE, 21, profile, None)
+            rows[profile] = (s["loss"], b["loss"], s["slowest"], b["slowest"])
+            print(f"L152 fast {profile} seed 21: service loss {s['loss']}, baseline loss {b['loss']}, slowest {s['slowest']} / {b['slowest']}")
+            record("loss_fast3", {"profile": profile, "service": s, "baseline": b})
+        for profile, (sl, bl, _, _) in rows.items():
+            self.assertLess(sl, bl, (profile, rows))
+

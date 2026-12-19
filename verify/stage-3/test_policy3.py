@@ -64,6 +64,26 @@ class Policy3(Scen):
         self.assertEqual([(u["package"], u["version"]) for u in got], [("lib", "1.2.0")])
         self.assertEqual(got, want)
 
+    def test_L151_pinned_list_for_the_new_release_requirement_scenario(self):
+        """The scenario of test_L136_requirement_of_the_new_release_must_hold_for_the_version_run, where the default planner's
+        choice is its own: under PLAN_POLICY=start the spec defines the versions, so the list is pinned against the model."""
+        self.start(4)
+        for v in ("1.0.0", "1.5.0", "2.0.0"):
+            self.rel("wren", "lib", v)
+        self.rel("wren", "app", "1.0.0")
+        self.rel("wren", "app", "2.0.0", [("lib", "1.5.0", None)])
+        self.adv("A1", "wren", "app", [rng(None, "2.0.0")])
+        self.runs("d1", [("wren", "app", "1.0.0"), ("wren", "lib", "1.0.0")])
+        self.runs("d2", [("wren", "app", "1.0.0"), ("wren", "lib", "1.5.0")])
+        self.runs("d3", [("wren", "app", "1.0.0"), ("wren", "lib", "2.0.0")])
+        want, got, amb = self.expect(0, 10)
+        by = {(u["deployment_id"], u["package"]): u["version"] for u in got}
+        self.assertEqual(by.get(("d1", "app")), "2.0.0")
+        self.assertEqual(by.get(("d1", "lib")), "1.5.0")        # the oldest version that satisfies lib >= 1.5.0
+        self.assertEqual(by.get(("d2", "app")), "2.0.0")
+        self.assertEqual(by.get(("d3", "app")), "2.0.0")
+        self.assertEqual(got, want)
+
     def test_L151_a_second_walk_adds_what_the_first_could_not(self):
         self.start(4)
         for v in ("1.0.0", "2.0.0"):
