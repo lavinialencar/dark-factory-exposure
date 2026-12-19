@@ -122,3 +122,64 @@ strictest reading where the spec is silent; the reason follows the line.
 - L86 [O/B] §11/§14 The service's policy must beat the baseline's quarter loss on many seeds while keeping L3–L6 and L13.
 
 **Stage 1 final: b7232b4.** Verifier 86/86 passing; gate 7/7 planted faults caught; isolated harness s1-gate-final claimed stage 1 (8/8). stage-1/ is frozen from here on.
+
+## Stage 2 (spec/stage-2.md) — stage-1 lines L1–L86 still apply, with "package" = ecosystem + name
+
+### Ecosystems
+- L87 [B] Ecosystems are `plain`, `wren`, `heron`, `crane`. A package is (ecosystem, name); `libz` in two ecosystems are two packages with separate releases and advisories; a deployment may run both.
+- L88 [B] `ecosystem` is optional on a release, an advisory and each scan `packages` entry; absent → `plain`. Any other value (incl. null, wrong case, non-string) → 422.
+- L89 [B] Every record naming a package carries `ecosystem` beside it: release, advisory, deployment packages, exposure, plan upgrade (and yank).
+- L90 [B] Deployment `packages` ordered by ecosystem name, then package name (code-point strings).
+- L91 [B] GET /exposures accepts `ecosystem` (one of the four) to filter; any other value → 422. Sorting stays deployment_id, advisory_id.
+- L92 [B] A scan listing the same (ecosystem, package) twice → 422; the same name in two ecosystems is allowed.
+
+### Versions
+- L93 [B] Text that is not a version of the package's ecosystem, or longer than 64 characters, is 422 wherever a version is expected (release, range bound, scan, yank). Range bounds are parsed in the advisory's ecosystem.
+- L94 [B] "Same version" = neither older than the other. Every comparison and every "released" rule uses this: releasing a version equal to an already released one → 409 already_released; a scan of a version equal to a released one is accepted; unknown_release only when no equal version is released; range introduced must be strictly older than fixed.
+- L95 [B] Records keep the text the request wrote: release as released, ranges as published, deployment packages and exposure `version` as the latest scan wrote them, upgrades as the plan wrote them (the plan writes the release's text).
+- L96 [B] number = non-negative decimal integer, ≤ 9 digits, no leading zero (`0` ok).
+- L97 [B] plain: exactly as stage 1 (L19, L20).
+- L98 [B] wren syntax: MAJOR.MINOR.PATCH numbers, optional `-pre`, optional `+build`; pre and build = one or more dot-separated identifiers of [0-9A-Za-z-]+ (no empty identifier); an all-digit pre-release identifier must be a number (no leading zero, ≤ 9 digits); build identifiers may be any [0-9A-Za-z-]+.
+- L99 [B] wren order: core numerically; no pre-release newer than any pre-release; pre-releases compare per identifier from the left — numeric vs numeric as numbers, alphanumeric vs alphanumeric as code-point strings, and (as the spec states) a numeric identifier is NEWER than an alphanumeric one; a shorter pre-release that is a prefix of a longer one is older; build metadata ignored (1.0.0+a same as 1.0.0+b).
+- L100 [B] heron syntax: optional `<number>!` epoch, release of 1–5 dot-separated numbers, at most one suffix: `a<n>`, `b<n>`, `rc<n>`, `.post<n>`, `.dev<n>` (lower case, n a number); nothing else.
+- L101 [B] heron order: epoch; release padded with zeros (2.0 same as 2.0.0); suffix kind .dev < a < b < rc < none < .post; same kind by number.
+- L102 [B] crane syntax: optional `<number>:` epoch; upstream starts with a digit, chars [0-9A-Za-z.+~]; optional `-<revision>` with chars [0-9A-Za-z.+~] (non-empty); any digit run ≤ 9 digits, leading zeros allowed; at most one `:` and one `-`.
+- L103 [B] crane order: epoch, then upstream, then revision (missing revision = `0`); parts split into alternating non-digit/digit runs; digit runs as numbers (empty = 0); non-digit runs char by char with `~` < end-of-run < letters (code-point among themselves) < `.` < `+`.
+
+### Plans (slots)
+- L104 [B] Upgrades of one wren/heron/crane package to the same version (same-version rule) share one slot across any number of deployments; each plain upgrade takes its own slot.
+- L105 [B] Rule 3 now: upgrades take at most `slots` slots; still at most one upgrade per deployment and package.
+- L106 [B] Rule 4 now: fewer than `slots` slots used only when no further allowed upgrade would close an open exposure.
+
+### Yanks
+- L107 [B] POST /yanks (feed) {ecosystem?, package, version, day} + Idempotency-Key → 200 {"yank": {ecosystem, package, version (as released), day}}.
+- L108 [B] Not released (no same version) → 409 unknown_release; already yanked → 409 already_yanked.
+- L109 [B] From the yank on no plan upgrades to that release (rule 3: released and not yanked; rule 4 likewise ignores yanked versions). Scans may still report it.
+
+### Freezes
+- L110 [B] POST /freezes (team for own deployments, ops) {deployment_id, from, until, day} + Idempotency-Key → 201 {"freeze": {deployment_id, from, until, day}}.
+- L111 [B] from, until integers; from ≥ day, until ≥ from, else 422. Unknown deployment, or another team's to a team → 404 **[choice: body id, so 404 at the state step after stale_time, per L31]**. feed/scanner → 403.
+- L112 [B] A deployment is frozen every day from..until of each of its freezes (inclusive); no plan upgrades it on a frozen day, whatever its windows.
+
+### Upgrades (state transfer)
+- L113 [B] POST /_test/import also accepts a document exported by the stage-1 service (frozen stage-1/ at b7232b4): every package becomes `plain`; the quarter continues from that state (day, tokens, exposures, fix_by, plans, keys).
+- L114 [B] Responses completed before that export are repeated exactly as stored (stage-1 shape, without ecosystem fields). A repeat after import of a stage-1 doc must not be re-shaped.
+- L115 [B] Stage-2 export/import round trip still exact (L82–L84) including yanks and freezes; foreign or edited documents (either format) → 422, no change.
+
+### Dashboard
+- L116 [S] GET /dashboard → 200 HTML page served by the service, no token needed, loads nothing from any other host (inline or same-origin assets only).
+- L117 [S] Elements by data-testid: `dashboard-token` text input; `dashboard-open` button reads the fleet with that token and shows it; `dashboard-refresh` re-reads keeping token and ecosystem filter.
+- L118 [S] `dashboard-error` visible with a message when the token is not the ops token (unknown, team, feed, scanner, empty); no part of the fleet shown with it; absent or hidden otherwise (incl. after a later successful open).
+- L119 [S] `summary-day`, `summary-open-exposures`, `summary-overdue`, `summary-exploited-open`, `summary-risk` = GET /summary fields as plain decimal integers (no separators, no units).
+- L120 [S] `exposures-ecosystem` select with exactly five options, values "" and the four ecosystems; choosing one shows the matching exposures.
+- L121 [S] `exposures` container whose children are exactly the exposure rows: the first 50 of GET /exposures for the chosen ecosystem, in that order.
+- L122 [S] Row `exposure-{deployment_id}/{advisory_id}` with `-package` ("heron libz"), `-version` (exposure version text), `-due` (fix_by integer), `-state` (`exploited` if exploited, else `overdue` if overdue, else `open`).
+- L123 [S] Before `dashboard-open` succeeds no summary-* or exposure-* element is visible.
+- L124 [S] **[choice]** Page states are clear: loading, empty fleet (no exposures message outside the `exposures` container), error; responsive down to phone width; works with no network beyond the service.
+
+### Starting policy (stage 2)
+- L125 [O/B] PLAN_POLICY=start = §14 with ecosystems, ecosystem order, slots counted as above, no frozen deployment, no yanked release; version = oldest (non-yanked, newer) that closes the exposure and keeps the plan within `slots` slots (so a version already sharing a slot can still be added when slots are full); exposures no such version closes are passed over; the walk continues to the end of the list; upgrade names the release as released.
+- L126 [O/B] Service policy beats the stage-2 starting policy on world_2 quarters (many seeds), audit clean, ≤ 1 s, while keeping L104–L106, L109, L112.
+
+### Delivery
+- L127 [S] stage-2/ is a complete service: own Dockerfile, RUN.md (incl. how to open the dashboard), source; no .git inside; builds from a clean clone.
