@@ -1,20 +1,28 @@
-"""Patch-plan policies (stage-1 §1 rules 3-4, §10, §14; stage-2 "Plans", yanks, freezes).
+"""Patch-plan policies (stage-1 §1 rules 3-4, §10, §14; stage-2 "Plans", yanks, freezes;
+stage-3 "Plans": requirements and sets of upgrades).
 
-Every policy returns {(deployment_id, pk): (version key, release text)} that obeys:
-  - only deployments whose windows include the day and that are not frozen on it,
-    only packages they run, only released, not yanked versions strictly newer than
-    the one they run (rule 3);
-  - at most one upgrade per (deployment, package); the upgrades take at most `slots`
-    slots, where upgrades of one wren/heron/crane package to one version share a slot
-    and every plain upgrade takes its own (rule 3, stage-2 "Plans");
-  - fewer than `slots` slots only when no further upgrade would close an open
-    exposure (rule 4).
+Every policy builds a plan through `Plan`, which only ever admits upgrades that obey:
+  - rule 3: deployments whose windows include the day and that are not frozen on it,
+    packages they run, released, not yanked versions strictly newer than the one they
+    run, at most one upgrade per (deployment, package), at most `slots` slots (upgrades of
+    one wren/heron/crane package to one version share a slot; each plain upgrade takes
+    its own), and, once a deployment's upgrades are carried out together, every
+    requirement of an upgraded package holds and every requirement on one holds;
+  - rule 4: `Plan.complete()` adds, while slots remain, any set of one deployment's
+    upgrades that rule 3 allows together and that closes an open exposure, found by an
+    exhaustive search (a broken requirement is mended by moving the required package
+    into its range or the requiring package to another newer release).
 """
 
 import heapq
 import os
+from collections import deque
 
 from state import fix_by_for
+
+
+def inside(vk, lo, hi):
+    return (lo is None or vk >= lo) and (hi is None or vk < hi)
 
 
 def slot_of(did, pk, vk):
@@ -24,51 +32,332 @@ def slot_of(did, pk, vk):
     return ("shared", pk, vk)
 
 
-def candidates(state, day):
-    """Yield (dep, pk, current key, {advisory_id: Exposure}, newer releases) for every
-    pair with an open exposure on a plannable deployment and a newer allowed release."""
-    for did in state.dep_order:
-        dep = state.deployments[did]
-        opened = state.open[did]
-        if not opened or not dep.plannable(day):
-            continue
-        by_pkg = {}
-        for aid, exp in opened.items():
-            by_pkg.setdefault(exp.pk, {})[aid] = exp
-        for pk in sorted(by_pkg):
-            cur = dep.keys[pk]
-            newer = state.newer_releases(pk, cur)
-            if newer:
-                yield dep, pk, cur, by_pkg[pk], newer
+# Bounds on the searches, so a plan stays well inside a second at full volume.
+COMPLETE_NODES = 20000     # per exposure, exhaustive search for rule 4
+MEND_NODES = 500           # per (deployment, package), shared breadth-first search for small valid sets
+MEND_SIZE = 4              # most upgrades in a set the default policy values
+MEND_TRIES = 6             # set searches per (deployment, package) in the default policy
 
+
+class Plan:
+    """A plan under construction for one day."""
+
+    def __init__(self, state, day, slots):
+        self.state, self.day, self.slots = state, day, slots
+        self.used = set()      # slot keys taken
+        self.moved = {}        # did -> {pk: (vk, text)}
+        self._rev = {}         # did -> {pk: [packages run that require pk]}
+        self._plannable = {}
+        # did -> how many times upgrades were added to it. A search's outcome depends only
+        # on did's upgrades and on the slots taken. Taking slots never lets a set that did
+        # not fit fit later (the slots it would hold together with those taken only grow),
+        # so a failure that no search bound caused stays a failure until did's count changes.
+        self.ver = {}
+        self.cut = False       # whether the last search stopped at a node or size bound
+
+    # ---------------------------------------------------------------- rule 3
+
+    def plannable(self, did):
+        p = self._plannable.get(did)
+        if p is None:
+            p = self._plannable[did] = self.state.deployments[did].plannable(self.day)
+        return p
+
+    def rev(self, did):
+        r = self._rev.get(did)
+        if r is None:
+            dep = self.state.deployments[did]
+            r = {}
+            for pk, vk in dep.keys.items():
+                for dpk, _lo, _hi in self.state.requires_of(pk, vk):
+                    r.setdefault(dpk, []).append(pk)
+            self._rev[did] = r
+        return r
+
+    def newer(self, did, pk):
+        """Versions rule 3 lets pk move to on did, oldest first (ignoring requirements)."""
+        dep = self.state.deployments[did]
+        cur = dep.keys.get(pk)
+        if cur is None or pk in self.moved.get(did, ()):
+            return []
+        return self.state.newer_releases(pk, cur)
+
+    def broken(self, did, chosen):
+        """The first requirement on or of a moved package that does not hold once did's
+        plan upgrades and `chosen` ({pk: vk}) are carried out, as (holder, required pk,
+        low, high), or None."""
+        state = self.state
+        dep = state.deployments[did]
+        moved = {pk: v[0] for pk, v in self.moved.get(did, {}).items()}
+        moved.update(chosen)
+        keys = dep.keys
+        for holder, vk in moved.items():
+            for dpk, lo, hi in state.requires_of(holder, vk):
+                v = moved.get(dpk, keys.get(dpk))
+                if v is None or not inside(v, lo, hi):
+                    return holder, dpk, lo, hi
+        rev = self.rev(did)
+        for dpk, vk in moved.items():
+            for holder in rev.get(dpk, ()):
+                if holder in moved:
+                    continue
+                for d2, lo, hi in state.requires_of(holder, keys[holder]):
+                    if d2 == dpk and not inside(vk, lo, hi):
+                        return holder, dpk, lo, hi
+        return None
+
+    def new_slots(self, did, chosen):
+        return {slot_of(did, pk, vk) for pk, vk in chosen.items()} - self.used
+
+    def fits(self, did, chosen):
+        return len(self.used) + len(self.new_slots(did, chosen)) <= self.slots
+
+    def allowed(self, did, chosen):
+        """Rule 3 for adding `chosen` ({pk: vk}, each from `newer`) to did's upgrades."""
+        return self.plannable(did) and self.fits(did, chosen) and self.broken(did, chosen) is None
+
+    def add(self, did, ups):
+        """Add {pk: (vk, text)}; the caller has checked `allowed`."""
+        mine = self.moved.setdefault(did, {})
+        self.ver[did] = self.ver.get(did, 0) + 1
+        for pk, (vk, text) in ups.items():
+            mine[pk] = (vk, text)
+            self.used.add(slot_of(did, pk, vk))
+
+    def text(self, pk, vk):
+        return self.state.release_text[pk][vk]
+
+    # ---------------------------------------------------------------- searches
+
+    def _options_for(self, did, chosen, problem):
+        holder, dpk, lo, hi = problem
+        opts = []
+        if dpk not in chosen:
+            opts += [(dpk, vk) for vk, _t in self.newer(did, dpk) if inside(vk, lo, hi)]
+        if holder not in chosen:
+            opts += [(holder, vk) for vk, _t in self.newer(did, holder)]
+        return opts
+
+    def closing_set(self, did, pk, targets):
+        """Rule 4's search: a set of did's upgrades moving pk to one of `targets` (version
+        keys) that rule 3 allows to join the plan, or None. Exhaustive (depth first)."""
+        self.cut = False
+        if not self.plannable(did):
+            return None
+        seen = set()
+        budget = [COMPLETE_NODES]
+
+        def search(chosen):
+            key = frozenset(chosen.items())
+            if key in seen:
+                return None
+            if budget[0] <= 0:
+                self.cut = True
+                return None
+            seen.add(key)
+            budget[0] -= 1
+            if not self.fits(did, chosen):
+                return None
+            problem = self.broken(did, chosen)
+            if problem is None:
+                return chosen
+            for p, vk in self._options_for(did, chosen, problem):
+                found = search({**chosen, p: vk})
+                if found:
+                    return found
+            return None
+
+        for vk in targets:
+            found = search({pk: vk})
+            if found:
+                return found
+        return None
+
+    def fewest_set(self, did, pk, targets, max_size=None, nodes=None):
+        """A set with the fewest upgrades moving pk to one of `targets` that rule 3 allows
+        to join the plan, or None (breadth first; ties: earlier target, then search order)."""
+        self.cut = False
+        if not self.plannable(did):
+            return None
+        queue = deque(({pk: vk},) for vk in targets)
+        seen = set()
+        budget = COMPLETE_NODES if nodes is None else nodes
+        while queue:
+            if budget <= 0:
+                self.cut = True
+                break
+            (chosen,) = queue.popleft()
+            key = frozenset(chosen.items())
+            if key in seen:
+                continue
+            seen.add(key)
+            budget -= 1
+            if not self.fits(did, chosen):
+                continue
+            problem = self.broken(did, chosen)
+            if problem is None:
+                return chosen
+            if max_size is not None and len(chosen) >= max_size:
+                self.cut = True
+                continue
+            for p, vk in self._options_for(did, chosen, problem):
+                queue.append(({**chosen, p: vk},))
+        return None
+
+    def fewest_sets(self, did, pk, roots, max_size, nodes, want):
+        """For each version key in `roots`, a fewest-upgrades set moving pk to it that rule 3
+        allows, found by one shared breadth-first search with `nodes` nodes in all; stops
+        once `want` roots have a set. Returns {vk: set}."""
+        out = {}
+        if not self.plannable(did):
+            return out
+        queue = deque((vk, {pk: vk}) for vk in roots)
+        seen = set()
+        budget = nodes
+        while queue and budget > 0 and len(out) < want:
+            root, chosen = queue.popleft()
+            if root in out:
+                continue
+            key = frozenset(chosen.items())
+            if key in seen:
+                continue
+            seen.add(key)
+            budget -= 1
+            if not self.fits(did, chosen):
+                continue
+            problem = self.broken(did, chosen)
+            if problem is None:
+                out[root] = chosen
+                continue
+            if len(chosen) >= max_size:
+                continue
+            for p, vk in self._options_for(did, chosen, problem):
+                queue.append((root, {**chosen, p: vk}))
+        return out
+
+    def complete(self, order=None):
+        """Rule 4: while slots remain, add any closing set; `order` lists (did, aid)."""
+        state = self.state
+        if order is None:
+            order = sorted_exposures(state, self.day, self)
+        failed = {}    # (did, aid) -> did's count when a search failed for good
+        progress = True
+        while progress and len(self.used) < self.slots:
+            progress = False
+            for did, aid in order:
+                if len(self.used) >= self.slots:
+                    break
+                exp = state.open[did].get(aid)
+                if exp is None or exp.pk in self.moved.get(did, ()):
+                    continue
+                if failed.get((did, aid)) == self.ver.get(did, 0):
+                    continue
+                targets = [vk for vk, _t in self.newer(did, exp.pk)
+                           if aid not in state.inside_set(exp.pk, vk)]
+                if not targets:
+                    continue
+                found = self.closing_set(did, exp.pk, targets)
+                if found:
+                    self.add(did, {p: (vk, self.text(p, vk)) for p, vk in found.items()})
+                    progress = True
+                elif not self.cut:
+                    failed[(did, aid)] = self.ver.get(did, 0)
+
+    def result(self):
+        return {(did, pk): v for did, ups in self.moved.items() for pk, v in ups.items()}
+
+
+def sorted_exposures(state, day, plan):
+    """Open exposures on plannable deployments, by weight on the day (highest first),
+    then deployment_id, then advisory_id (§14)."""
+    items = []
+    for did in state.dep_order:
+        opened = state.open[did]
+        if not opened or not plan.plannable(did):
+            continue
+        for aid, exp in opened.items():
+            items.append((-state.weight(exp, day), did, aid))
+    items.sort()
+    return [(did, aid) for _w, did, aid in items]
+
+
+# ---------------------------------------------------------------- starting policy
 
 def plan_start(state, day, slots):
-    """Stage-2 starting policy: §14 with ecosystems, slot counting, freezes and yanks.
+    """Stage-3 starting policy (§14 as the stage-3 spec changes it).
 
-    Walk open exposures by weight on the day (highest first; ties by deployment_id,
-    then advisory_id). For an exposure whose (deployment, package) has no upgrade yet,
-    add one to the oldest allowed version that closes it and keeps the plan within
-    `slots` slots; pass over it when there is none, and walk on to the end.
+    Walk the open exposures by weight. For one whose (deployment, package) has no upgrade
+    yet, add an upgrade to the oldest version that closes it and that rule 3 allows; pass
+    over it when there is none. When a walk adds an upgrade, walk again. When a walk adds
+    nothing, take the first exposure on the list that a set of its deployment's upgrades
+    allowed by rule 3 together would close, add such a set with the fewest upgrades, and
+    walk again. Stop when there is none.
     """
-    items = []
-    for dep, pk, cur, exps, newer in candidates(state, day):
-        for aid, exp in exps.items():
-            items.append((-state.weight(exp, day), dep.deployment_id, aid, pk, newer))
-    items.sort(key=lambda t: t[:3])
-    chosen = {}
-    used = set()
-    for _w, did, aid, pk, newer in items:
-        if (did, pk) in chosen:
-            continue
-        for vk, text in newer:
-            if aid in state.inside_set(pk, vk):
+    plan = Plan(state, day, slots)
+    order = sorted_exposures(state, day, plan)
+
+    closer_cache = {}
+
+    def closers(did, aid):
+        """Versions newer than the one run that close the exposure, oldest first. Only asked
+        while the exposure's package has no upgrade, so the answer holds for the plan."""
+        c = closer_cache.get((did, aid))
+        if c is None:
+            exp = state.open[did][aid]
+            c = closer_cache[(did, aid)] = [vk for vk, _t in plan.newer(did, exp.pk)
+                                            if aid not in state.inside_set(exp.pk, vk)]
+        return c
+
+    # Checks known to fail while their deployment's upgrades stay as they were. A walk that
+    # adds no upgrade for an exposure adds none for it later while its deployment's
+    # upgrades are unchanged: taking slots only narrows what fits, and a full plan's slots
+    # stay as they are. Set searches that no search bound cut short likewise.
+    dead = {}      # (did, aid) -> did's count
+    failed = {}    # (did, aid) -> did's count
+    while True:
+        added = True
+        while added:
+            added = False
+            moved, ver_of, used = plan.moved, plan.ver, plan.used
+            for did, aid in order:
+                ver = ver_of.get(did, 0)
+                if dead.get((did, aid)) == ver:
+                    continue
+                exp = state.open[did][aid]
+                pk = exp.pk
+                if pk in moved.get(did, ()):
+                    continue
+                full = len(used) >= slots
+                for vk in closers(did, aid):
+                    if full and slot_of(did, pk, vk) not in used:
+                        continue
+                    if plan.broken(did, {pk: vk}) is None:
+                        plan.add(did, {pk: (vk, plan.text(pk, vk))})
+                        added = True
+                        break
+                else:
+                    dead[(did, aid)] = ver
+        found = None
+        for did, aid in order:
+            exp = state.open[did][aid]
+            if exp.pk in plan.moved.get(did, ()):
                 continue
-            slot = slot_of(did, pk, vk)
-            if slot in used or len(used) < slots:
-                used.add(slot)
-                chosen[(did, pk)] = (vk, text)
+            if failed.get((did, aid)) == plan.ver.get(did, 0):
+                continue
+            targets = closers(did, aid)
+            if not targets:
+                continue
+            chosen = plan.fewest_set(did, exp.pk, targets)
+            if chosen:
+                found = (did, chosen)
                 break
-    return chosen
+            if not plan.cut:
+                failed[(did, aid)] = plan.ver.get(did, 0)
+        if found is None:
+            break
+        did, chosen = found
+        plan.add(did, {p: (vk, plan.text(p, vk)) for p, vk in chosen.items()})
+    return plan.result()
 
 
 # ---------------------------------------------------------------- default policy
@@ -102,189 +391,221 @@ def _cost(adv, crit, fix_by, day, horizon):
 OPEN_PENALTY = 3
 # Longest backlog horizon, in days.
 BACKLOG_CAP = 30
-
-
 # The horizon counts at most this many days until the next plannable day.
 GAP_CAP = 7
-
-
-def _options(state, day, cands, backlog):
-    """For each candidate pair: (deployment_id, pk, {version key: (net value, text)}) over
-    the versions that close at least one of its open exposures."""
-    out = []
-    for dep, pk, cur, exps, newer in cands:
-        horizon = max(min(_gap(dep, day), GAP_CAP), backlog)
-        crit = dep.criticality
-        open_ids = set(exps)
-        close_cost = {aid: _cost(state.advisories[aid], crit, exp.fix_by, day, horizon)
-                      for aid, exp in exps.items()}
-        opts = {}
-        for vk, text in newer:
-            inside = state.inside_set(pk, vk)
-            closed = open_ids - inside
-            if not closed:
-                continue
-            net = sum(close_cost[a] for a in closed)
-            for a in inside - open_ids:
-                adv = state.advisories[a]
-                net -= OPEN_PENALTY * _cost(adv, crit, fix_by_for(day, adv.severity), day, horizon)
-            opts[vk] = (net, text)
-        if opts:
-            out.append((dep.deployment_id, pk, opts))
-    return out
+# Options kept per (deployment, package): the best by value.
+OPTIONS_PER_PAIR = 4
 
 
 def plan_default(state, day, slots):
-    """Greedy on avoided loss per slot, with shared slots (optimizer's measured rule).
+    """Greedy on avoided loss per slot, with shared slots and sets of upgrades.
 
-    Each pair's options are the versions that close at least one of its open exposures,
-    valued by the weight the closed exposures would accrue over a horizon h minus
-    OPEN_PENALTY times the weight of exposures the version would newly open;
-    h = max(min(gap to the next plannable day, GAP_CAP), backlog), where backlog is
-    the number of units (plain pairs, plus distinct wren/heron/crane packages) per slot.
+    Options: for each (deployment, package) with an open exposure and each newer allowed
+    version that closes at least one of them, the smallest set of that deployment's
+    upgrades containing the move that rule 3 allows (often the move alone). A set's value
+    is, for each package it moves, the weight its closed exposures would accrue over a
+    horizon h minus OPEN_PENALTY times the weight of exposures it would newly open;
+    h = max(min(gap to the next plannable day, GAP_CAP), backlog), where backlog is the
+    number of units (plain pairs, plus distinct wren/heron/crane packages) per slot.
 
-    Loop: every unassigned wren/heron/crane pair joins an already taken slot of its
-    package at its best positive value (free); then, while slots remain, take the unit
-    of highest value: a plain pair at its best version, or a (package, version) slot
-    valued by the positive values of the unassigned pairs it would take. Ties: plain
-    before shared, then the newer version. When only units of no positive value remain,
-    pairs first join taken slots at any value, then one slot is taken for the single
-    best pair. So with slots left, no pair that an upgrade could fix stays unassigned
-    (rule 4), and the slots taken never exceed `slots` (rule 3).
-
-    Riders: a deployment that may be planned today, runs the package of a taken shared
-    slot at an older version, and has no candidate pair for it, also gets the upgrade
-    when the version is inside no known range; it takes no extra slot.
+    Units are the slot sets of options; a unit's value is, over deployments, the best
+    positive value of an option with that slot set, and its cost the slots it still needs.
+    Units are taken by value per slot (lazily re-scored), each deployment taking its best
+    option of the unit when rule 3 allows it together with its other upgrades; options
+    whose slots are all taken join for free. Then rule 4 (`Plan.complete`), then riders:
+    deployments running a taken shared slot's package at an older version, with nothing
+    open on it, follow when the version is inside no known range and rule 3 allows.
     """
+    plan = Plan(state, day, slots)
     if slots <= 0:
         return {}
-    cands = list(candidates(state, day))
-    if not cands:
+    pairs = {}   # (did, pk) -> {aid: Exposure}
+    for did in state.dep_order:
+        opened = state.open[did]
+        if not opened or not plan.plannable(did):
+            continue
+        for aid, exp in opened.items():
+            pairs.setdefault((did, exp.pk), {})[aid] = exp
+    pairs = {p: e for p, e in pairs.items() if plan.newer(p[0], p[1])}
+    if not pairs:
         return {}
-    shared_pkgs = {pk for _d, pk, *_ in cands if pk[0] != "plain"}
-    units = len(shared_pkgs) + sum(1 for _d, pk, *_ in cands if pk[0] == "plain")
-    backlog = min(BACKLOG_CAP, -(-units // slots))
-    pairs = {(did, pk): opts for did, pk, opts in _options(state, day, cands, backlog)}
-    order = sorted(pairs)
+    shared = {pk for _d, pk in pairs if pk[0] != "plain"}
+    units_n = len(shared) + sum(1 for _d, pk in pairs if pk[0] == "plain")
+    backlog = min(BACKLOG_CAP, -(-units_n // slots))
 
-    chosen = {}    # (did, pk) -> (vk, text)
-    groups = {}    # (pk, vk) -> text, the shared slots taken
-    by_pkg = {}    # pk -> version keys of taken shared slots
-    unassigned = set(pairs)
-    used = 0
+    horizon_of = {}
 
-    # Units. A plain pair's value never changes; a shared slot's value is the sum of the
-    # positive values of its unassigned pairs (or, with none positive, the best value
-    # among them), which only falls as pairs are assigned, so a lazily re-scored heap
-    # yields the exact best unit at each step.
-    members = {}   # (pk, vk) -> [(pair, net)]
-    pkg_pairs = {} # pk -> wren/heron/crane pairs of that package, in order
-    heap = []
-    for idx, pair in enumerate(order):
-        opts = pairs[pair]
-        if pair[1][0] == "plain":
-            vk, (net, text) = max(opts.items(), key=lambda kv: (kv[1][0], kv[0]))
-            heap.append((-net, 0, idx, pair, vk, text))
-        else:
-            pkg_pairs.setdefault(pair[1], []).append(pair)
-            for vk, (net, _t) in opts.items():
-                members.setdefault((pair[1], vk), []).append((pair, net))
-    newest_first = {}
-    for pk, vk in members:
-        newest_first.setdefault(pk, []).append(vk)
-    for pk, vks in newest_first.items():
-        vks.sort(reverse=True)
-        for rank, vk in enumerate(vks):
-            text = pairs[members[(pk, vk)][0][0]][vk][1]
-            heap.append((None, 1, pk, rank, vk, text))
+    def horizon(did):
+        h = horizon_of.get(did)
+        if h is None:
+            h = horizon_of[did] = max(min(_gap(state.deployments[did], day), GAP_CAP), backlog)
+        return h
 
-    def group_value(g):
-        total, top = 0, None
-        for pair, net in members[g]:
-            if pair in unassigned:
-                if net > 0:
-                    total += net
-                if top is None or net > top:
-                    top = net
-        if top is None:
-            return None
-        return total if total > 0 else top
+    net_cache = {}
 
-    heap = [e if e[0] is not None else (-group_value((e[2], e[4])), 1, e[2], e[3], e[4], e[5])
-            for e in heap]
-    heapq.heapify(heap)
+    def net(did, pk, vk):
+        key = (did, pk, vk)
+        v = net_cache.get(key)
+        if v is not None:
+            return v
+        dep = state.deployments[did]
+        crit, h = dep.criticality, horizon(did)
+        exps = pairs.get((did, pk), {})
+        inside_v = state.inside_set(pk, vk)
+        v = 0
+        for aid, exp in exps.items():
+            if aid not in inside_v:
+                v += _cost(state.advisories[aid], crit, exp.fix_by, day, h)
+        for aid in inside_v:
+            if aid not in exps:
+                adv = state.advisories[aid]
+                v -= OPEN_PENALTY * _cost(adv, crit, fix_by_for(day, adv.severity), day, h)
+        net_cache[key] = v
+        return v
 
-    def join_package(pk, allow_negative):
-        """Unassigned pairs of pk join a taken slot of pk at their best value (no slot)."""
-        taken = by_pkg.get(pk, ())
-        for pair in pkg_pairs.get(pk, ()):
-            if pair not in unassigned:
+    # ---- options
+    options = []   # (did, primary pk, {pk: vk}, slot set, value)
+    for (did, pk), exps in sorted(pairs.items()):
+        # Candidate versions by the value of the move alone (best first, newer on ties);
+        # sets are searched for only the best few, so the plan stays bounded.
+        cands = []
+        for vk, _t in plan.newer(did, pk):
+            if not (set(exps) - state.inside_set(pk, vk)):
                 continue
-            best = None
-            for vk in taken:
-                opt = pairs[pair].get(vk)
-                if opt is not None and (opt[0] > 0 or allow_negative):
-                    if best is None or (opt[0], vk) > (best[0], best[1]):
-                        best = (opt[0], vk, opt[1])
-            if best is not None:
-                chosen[pair] = (best[1], best[2])
-                unassigned.discard(pair)
-
-    negative = False
-    while used < slots and unassigned:
-        while heap:
-            top = heap[0]
-            if top[1] == 0:
-                if top[3] in unassigned:
-                    break
-                heapq.heappop(heap)
-                continue
-            v = group_value((top[2], top[4]))
-            if v is None:
-                heapq.heappop(heap)
-            elif -top[0] != v:
-                heapq.heapreplace(heap, (-v, 1, top[2], top[3], top[4], top[5]))
-            else:
+            v = net(did, pk, vk)
+            if v > 0:
+                cands.append((v, vk))
+        cands.sort(reverse=True)
+        sets = {}
+        mend = []
+        for _v, vk in cands:
+            if len(sets) >= OPTIONS_PER_PAIR:
                 break
-        if not heap:
-            break
-        best = heap[0]
-        value = -best[0]
-        if value <= 0 and not negative:
-            # Only units of no positive value remain: pairs first join taken slots
-            # at any value (rule 4), then slots go to single best pairs.
-            negative = True
-            before = len(unassigned)
-            for pk in list(by_pkg):
-                join_package(pk, True)
-            if len(unassigned) < before:
-                continue
-        heapq.heappop(heap)
-        used += 1
-        if best[1] == 0:
-            chosen[best[3]] = (best[4], best[5])
-            unassigned.discard(best[3])
-        else:
-            _v, _k, pk, _r, vk, text = best
-            groups[(pk, vk)] = text
-            by_pkg.setdefault(pk, []).append(vk)
-            if value <= 0:
-                single = max((net, pair) for pair, net in members[(pk, vk)]
-                             if pair in unassigned)[1]
-                chosen[single] = (vk, text)
-                unassigned.discard(single)
-            join_package(pk, negative)
+            if plan.broken(did, {pk: vk}) is None:
+                sets[vk] = {pk: vk}
+            elif len(mend) < MEND_TRIES:
+                mend.append(vk)
+        if len(sets) < OPTIONS_PER_PAIR and mend:
+            sets.update(plan.fewest_sets(did, pk, mend, MEND_SIZE, MEND_NODES,
+                                         OPTIONS_PER_PAIR - len(sets)))
+        found = [(sum(net(did, p, v) for p, v in chosen.items()), vk, chosen)
+                 for vk, chosen in sets.items()]
+        found.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        for value, _vk, chosen in found[:OPTIONS_PER_PAIR]:
+            slots_set = frozenset(slot_of(did, p, v) for p, v in chosen.items())
+            options.append((did, pk, chosen, slots_set, value))
 
-    for (pk, vk), text in sorted(groups.items()):
+    by_unit = {}
+    for i, o in enumerate(options):
+        if o[4] > 0:
+            by_unit.setdefault(o[3], []).append(i)
+    units_of_slot = {}
+    for unit in by_unit:
+        for s in unit:
+            units_of_slot.setdefault(s, set()).add(unit)
+
+    def live(o):
+        mine = plan.moved.get(o[0], {})
+        return o[1] not in mine and not any(p in mine for p in o[2])
+
+    def unit_value(unit):
+        best = {}
+        for i in by_unit[unit]:
+            o = options[i]
+            if live(o) and o[4] > best.get(o[0], 0):
+                best[o[0]] = o[4]
+        return sum(best.values())
+
+    def unit_rank(unit):
+        """Tie order: plain before shared, then slot keys (newer versions first)."""
+        return (0 if all(s[0] == "plain" for s in unit) else 1,
+                tuple(sorted((s[1], s[2]) if s[0] == "plain" else (s[1], _Neg(s[2]))
+                             for s in unit)))
+
+    def priority(unit):
+        v = unit_value(unit)
+        if v <= 0:
+            return None
+        cost = len(unit - plan.used)
+        return v / cost if cost else float("inf")
+
+    def take(unit):
+        """Each deployment takes its best live option of the unit that rule 3 allows."""
+        per_dep = {}
+        for i in by_unit[unit]:
+            per_dep.setdefault(options[i][0], []).append(i)
+        for did in sorted(per_dep):
+            for i in sorted(per_dep[did], key=lambda j: options[j][4], reverse=True):
+                o = options[i]
+                if o[4] <= 0 or not live(o):
+                    continue
+                if plan.allowed(did, o[2]):
+                    plan.add(did, {p: (v, plan.text(p, v)) for p, v in o[2].items()})
+                    break
+
+    heap = []
+    for unit in by_unit:
+        p = priority(unit)
+        if p is not None:
+            heap.append((-p, unit_rank(unit), unit))
+    heapq.heapify(heap)
+    while heap and len(plan.used) < slots:
+        negp, rank, unit = heapq.heappop(heap)
+        p = priority(unit)
+        if p is None:
+            continue
+        if p != -negp:
+            heapq.heappush(heap, (-p, rank, unit))
+            continue
+        if len(plan.used) + len(unit - plan.used) > slots:
+            continue
+        before = set(plan.used)
+        take(unit)
+        for s in plan.used - before:
+            for other in units_of_slot.get(s, ()):
+                q = priority(other)
+                if q is not None:
+                    if q == float("inf"):
+                        take(other)
+                    else:
+                        heapq.heappush(heap, (-q, unit_rank(other), other))
+
+    # Free riders on options whose slots are all taken.
+    for unit, ids in by_unit.items():
+        if unit <= plan.used:
+            take(unit)
+
+    plan.complete()
+
+    # Riders: follow a taken shared slot when nothing is open on the package there.
+    taken = sorted(s for s in plan.used if s[0] == "shared")
+    for _s, pk, vk in taken:
         if state.inside_set(pk, vk) or (pk, vk) in state.yanked:
             continue
         for did in sorted(state.deps_by_pkg.get(pk, ())):
-            if (did, pk) in chosen or (did, pk) in pairs:
+            if (did, pk) in pairs or pk in plan.moved.get(did, ()):
                 continue
             dep = state.deployments[did]
-            if dep.keys[pk] < vk and dep.plannable(day):
-                chosen[(did, pk)] = (vk, text)
-    return chosen
+            if dep.keys[pk] < vk and plan.allowed(did, {pk: vk}):
+                plan.add(did, {pk: (vk, plan.text(pk, vk))})
+    return plan.result()
+
+
+class _Neg:
+    """Reverses the order of a version key inside a tie-break tuple."""
+    __slots__ = ("k",)
+
+    def __init__(self, k):
+        self.k = k
+
+    def __lt__(self, other):
+        return self.k > other.k
+
+    def __eq__(self, other):
+        return self.k == other.k
+
+    def __gt__(self, other):
+        return self.k < other.k
 
 
 POLICIES = {"start": plan_start, "default": plan_default}

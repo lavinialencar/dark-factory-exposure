@@ -212,15 +212,43 @@ def reset_body(b):
     }
 
 
+def single_range(r, eco, where="range"):
+    """One range {introduced, fixed} in ecosystem `eco` (§3, stage-2 "Versions")."""
+    return ranges([r], eco)[0] if type(r) is dict else obj(r, (), where=where)
+
+
+def requires(v, eco, own):
+    """A release's `requires` (stage 3): up to 10 {package, range}, other packages, once each."""
+    if type(v) is not list or len(v) > 10:
+        raise Invalid("requires must be a list of at most 10 requirements")
+    out, seen = [], set()
+    for r in v:
+        obj(r, ("package", "range"), where="requirement")
+        name = package(r["package"])
+        if name == own:
+            raise Invalid("a release cannot require its own package")
+        if name in seen:
+            raise Invalid("a package may be required at most once per release")
+        seen.add(name)
+        out.append({"package": name, "range": single_range(r["range"], eco)})
+    return out
+
+
 def release_body(b):
+    obj(b, ("package", "version", "day"), ("ecosystem", "requires"))
+    eco = ecosystem(b)
+    name = package(b["package"])
+    out = {"ecosystem": eco, "package": name,
+           "version": version(b["version"], eco=eco), "day": day(b["day"])}
+    out["requires"] = requires(b["requires"], eco, name) if "requires" in b else []
+    return out
+
+
+def yank_body(b):
     obj(b, ("package", "version", "day"), ("ecosystem",))
     eco = ecosystem(b)
     return {"ecosystem": eco, "package": package(b["package"]),
             "version": version(b["version"], eco=eco), "day": day(b["day"])}
-
-
-def yank_body(b):
-    return release_body(b)
 
 
 def advisory_body(b):

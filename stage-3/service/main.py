@@ -1,4 +1,4 @@
-"""Exposure service, stage 2: HTTP API and dashboard (stdlib only).
+"""Exposure service, stage 3: HTTP API and dashboard (stdlib only).
 
 Start: python3 -u main.py   (env PORT, default 8080; DATA_DIR, default /data;
                               PLAN_POLICY=start selects the §14 starting policy)
@@ -21,12 +21,16 @@ from state import State, vkey  # noqa: E402
 import versions  # noqa: E402
 from store import Journal  # noqa: E402
 
-EXPORT_FORMAT = "exposure-service-export/2"
-EXPORT_SALT = b"exposure-service-export/2:c41d8e07a96f"
+EXPORT_FORMAT = "exposure-service-export/3"
+EXPORT_SALT = b"exposure-service-export/3:5be2f90d1a47"
+# Documents exported by the stage-2 service (stage-3 "Upgrades").
+STAGE2_FORMAT = "exposure-service-export/2"
+STAGE2_SALT = b"exposure-service-export/2:c41d8e07a96f"
 # Documents exported by the stage-1 service (stage-2 "Upgrades").
 STAGE1_FORMAT = "exposure-service-export/1"
 STAGE1_SALT = b"exposure-service-export/1:7f3c9a1e5b2d"
-IMPORT_SALTS = {EXPORT_FORMAT: EXPORT_SALT, STAGE1_FORMAT: STAGE1_SALT}
+IMPORT_SALTS = {EXPORT_FORMAT: EXPORT_SALT, STAGE2_FORMAT: STAGE2_SALT,
+                STAGE1_FORMAT: STAGE1_SALT}
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -254,6 +258,11 @@ class Service:
         except Exception:  # a document we did not produce
             return err(422, "validation_failed", "not an export of this service")
         records = doc["records"]
+        if doc["format"] != EXPORT_FORMAT:
+            # An older stage's document: its history is not read back (L148, L149).
+            floor = {"op": {"op": "floor", "value": st.high}}
+            st.apply(floor["op"])
+            records = records + [floor]
         self.journal.replace(records)
         self.records = records
         self.state = st
@@ -264,24 +273,51 @@ class Service:
     def q_get_advisory(self, st, caller, kind, ids, query):
         return 200, {"advisory": st.advisories[ids["a"]].to_json()}
 
-    def q_get_deployment(self, st, caller, kind, ids, query):
-        return 200, {"deployment": st.deployments[ids["d"]].to_json()}
-
-    def q_summary(self, st, caller, kind, ids, query):
-        return 200, st.summary()
-
-    def q_exposures(self, st, caller, kind, ids, query):
+    @staticmethod
+    def _query(query, allowed):
+        """Query parameters; with `allowed`, any other name is 422. Repeats are 422."""
         try:
             pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=False)
         except ValueError:
             raise Reply(422, "validation_failed", "bad query string")
         params = {}
         for k, v in pairs:
-            if k not in ("deployment_id", "limit", "after", "ecosystem"):
+            if allowed is not None and k not in allowed:
                 raise Reply(422, "validation_failed", "unknown query parameter %r" % k)
             if k in params:
                 raise Reply(422, "validation_failed", "query parameter %r repeated" % k)
             params[k] = v
+        return params
+
+    @staticmethod
+    def _as_of(st, params):
+        """`as_of` (stage-3 "Reading the past"): a day from the floor to the highest accepted."""
+        if "as_of" not in params:
+            return None
+        s = params["as_of"]
+        if not (s.isascii() and s.isdigit()) or not (st.floor <= int(s) <= st.high):
+            raise Reply(422, "validation_failed",
+                        "as_of must be a day from %d to %d" % (st.floor, st.high))
+        return int(s)
+
+    def q_get_deployment(self, st, caller, kind, ids, query):
+        d = self._as_of(st, self._query(query, None))
+        dep = st.deployments[ids["d"]]
+        if d is None or d == st.high:
+            return 200, {"deployment": dep.to_json()}
+        return 200, {"deployment": dep.json_at(d)}
+
+    def q_summary(self, st, caller, kind, ids, query):
+        d = self._as_of(st, self._query(query, None))
+        if d is None or d == st.high:
+            return 200, st.summary()
+        cached = st.past_summaries.get(d)
+        if cached is None:
+            cached = st.past_summaries[d] = st.summary_at(d)
+        return 200, dict(cached)
+
+    def q_exposures(self, st, caller, kind, ids, query):
+        params = self._query(query, ("deployment_id", "limit", "after", "ecosystem", "as_of"))
         limit = 100
         if "limit" in params:
             s = params["limit"]
@@ -299,6 +335,9 @@ class Service:
             if len(parts) != 2 or not all(V.is_id(p) for p in parts):
                 raise Reply(422, "validation_failed", "after must be <deployment_id>/<advisory_id>")
             after = (parts[0], parts[1])
+        as_of = self._as_of(st, params)
+        if as_of == st.high:
+            as_of = None
         if "deployment_id" in params:
             did = params["deployment_id"]
             dep = st.deployments.get(did)
@@ -314,7 +353,11 @@ class Service:
         for did in dep_ids:
             if after is not None and did < after[0]:
                 continue
-            opened = st.open[did]
+            if as_of is None:
+                opened = st.open[did]
+            else:
+                opened = {e.advisory_id: e for e in st.deployments[did].exposures
+                          if e.open_at(as_of)}
             if not opened:
                 continue
             for aid in sorted(opened):
@@ -325,7 +368,8 @@ class Service:
                 if len(out) == limit:
                     more = True
                     break
-                out.append(st.exposure_json(opened[aid]))
+                out.append(st.exposure_json(opened[aid]) if as_of is None
+                           else st.exposure_json_at(opened[aid], as_of))
             if more:
                 break
         return 200, {"exposures": out, "has_more": more}
@@ -340,7 +384,10 @@ class Service:
         op = dict(a, op="release")
         st.apply(op)
         return 201, {"release": {"ecosystem": a["ecosystem"], "package": a["package"],
-                                 "version": a["version"], "day": a["day"]}}, op
+                                 "version": a["version"], "day": a["day"],
+                                 "requires": [{"package": r["package"],
+                                               "range": dict(r["range"])}
+                                              for r in a["requires"]]}}, op
 
     def m_yank(self, st, caller, ids, a):
         pk = (a["ecosystem"], a["package"])
@@ -411,7 +458,11 @@ class Service:
     def m_plan(self, st, caller, ids, a):
         if a["day"] in st.plans:
             raise Reply(409, "already_planned", "this day already has a plan")
+        t0, c0 = time.monotonic(), time.process_time()
         plan = {"day": a["day"], "slots": a["slots"], "upgrades": make_plan(st, a["day"], a["slots"])}
+        if SLOW_LOG is not None:
+            sys.stderr.write("plan day %d slots %d: %.3fs wall %.3fs cpu\n" % (
+                a["day"], a["slots"], time.monotonic() - t0, time.process_time() - c0))
         op = {"op": "plan", "day": a["day"], "plan": plan}
         st.apply(op)
         return 201, {"plan": plan}, op
