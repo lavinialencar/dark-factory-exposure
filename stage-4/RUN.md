@@ -1,4 +1,4 @@
-# Exposure (stage 3) — build and run
+# Exposure (stage 4) — build and run
 
 Needs only Docker. No manual setup; the image has no dependencies beyond
 Python 3.12 (standard library only), and nothing is fetched at run time.
@@ -6,7 +6,7 @@ Python 3.12 (standard library only), and nothing is fetched at run time.
 ## Build and start (from a fresh clone)
 
 ```sh
-cd stage-3
+cd stage-4
 docker build -t exposure .
 docker run --rm -e PORT=8080 -p 8080:8080 -v exposure-data:/data exposure
 ```
@@ -42,7 +42,9 @@ any other host.
 3. Use **Ecosystem** to filter and **Refresh** to read the fleet again; both
    keep the token you opened with.
 
-Each exposure row also lists the top-level packages it comes in through (`via ...`).
+Each exposure row also lists the top-level packages it comes in through (`via ...`)
+and, when a team has accepted the risk, `risk accepted until day N`. An accepted
+exposure still shows state `open` unless its advisory is exploited.
 
 Any other token (unknown, team, feed or scanner) shows an error and no fleet data.
 

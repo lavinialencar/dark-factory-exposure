@@ -236,6 +236,12 @@
       via.textContent = "via " + e.via.filter(function (v) { return typeof v === "string"; }).join(", ");
       id.appendChild(via);
     }
+    if (typeof e.accepted_until === "number" && isFinite(e.accepted_until)) {
+      var acc = document.createElement("small");
+      acc.className = "via";
+      acc.textContent = "risk accepted until day " + plainInt(e.accepted_until);
+      id.appendChild(acc);
+    }
     row.appendChild(id);
 
     var eco = typeof e.ecosystem === "string" ? e.ecosystem : "plain";
