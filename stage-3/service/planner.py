@@ -16,6 +16,7 @@ Every policy builds a plan through `Plan`, which only ever admits upgrades that 
 
 import heapq
 import os
+import time
 from collections import deque
 
 from state import fix_by_for
@@ -33,7 +34,13 @@ def slot_of(did, pk, vk):
 
 
 # Bounds on the searches, so a plan stays well inside a second at full volume.
-COMPLETE_NODES = 20000     # per exposure, exhaustive search for rule 4
+# Rule 4's search and the starting policy's fewest-upgrades search are exhaustive: they stop
+# only when the plan has run PLAN_SECONDS (checked every CHECK_EVERY nodes), so a long but
+# valid set is still found while the plan stays well inside a second.
+PLAN_SECONDS = 0.6
+CHECK_EVERY = 256
+COMPLETE_NODES = 10 ** 7   # a backstop only; the time budget binds first
+QUEUE_CAP = 200000         # most nodes waiting in a breadth-first search
 MEND_NODES = 500           # per (deployment, package), shared breadth-first search for small valid sets
 MEND_SIZE = 4              # most upgrades in a set the default policy values
 MEND_NEWEST = 1            # the default policy's set search tries newer versions first (0: oldest)
@@ -46,6 +53,7 @@ class Plan:
 
     def __init__(self, state, day, slots):
         self.state, self.day, self.slots = state, day, slots
+        self.deadline = time.monotonic() + PLAN_SECONDS
         self.used = set()      # slot keys taken
         self.moved = {}        # did -> {pk: (vk, text)}
         self._rev = {}         # did -> {pk: [packages run that require pk]}
@@ -155,8 +163,10 @@ class Plan:
             key = frozenset(chosen.items())
             if key in seen:
                 return None
-            if budget[0] <= 0:
+            if budget[0] <= 0 or (budget[0] % CHECK_EVERY == 0 and
+                                  time.monotonic() > self.deadline):
                 self.cut = True
+                budget[0] = 0
                 return None
             seen.add(key)
             budget[0] -= 1
@@ -185,9 +195,11 @@ class Plan:
             return None
         queue = deque(({pk: vk},) for vk in targets)
         seen = set()
-        budget = COMPLETE_NODES if nodes is None else nodes
+        timed = nodes is None
+        budget = COMPLETE_NODES if timed else nodes
         while queue:
-            if budget <= 0:
+            if budget <= 0 or (timed and budget % CHECK_EVERY == 0 and
+                               time.monotonic() > self.deadline):
                 self.cut = True
                 break
             (chosen,) = queue.popleft()
@@ -205,7 +217,7 @@ class Plan:
                 self.cut = True
                 continue
             # Nodes past the budget could never be visited: do not queue them.
-            room = budget - len(queue)
+            room = min(budget, QUEUE_CAP) - len(queue)
             for p, vk in self._options_for(did, chosen, problem):
                 if room <= 0:
                     self.cut = True
