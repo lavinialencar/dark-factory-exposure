@@ -39,9 +39,12 @@ def start_service(service_dir, port, policy, extra_env=None):
     raise RuntimeError("service did not start")
 
 
+LIMIT = 1.0
+
+
 def play(url, seed, sizes):
     q = W.make_quarter(seed, **sizes)
-    svc = W.Http(url)
+    svc = W.Http(url, limit=LIMIT)
     out = {"seed": seed}
     t0 = time.monotonic()
     try:
@@ -77,10 +80,16 @@ def main():
     ap.add_argument("--sizes", default="default")
     ap.add_argument("--out")
     ap.add_argument("--stage", default="1")
+    ap.add_argument("--profile")
+    ap.add_argument("--limit", type=float, default=1.0, help="request limit; >1 only on a loaded machine, for loss only")
     a = ap.parse_args()
+    global LIMIT
+    LIMIT = a.limit
     lo, _, hi = a.seeds.partition("-")
     seeds = list(range(int(lo), int(hi or lo) + 1))
-    sizes = W.largest() if a.sizes == "largest" else {}
+    sizes = (W.largest(a.profile) if a.profile else W.largest()) if a.sizes == "largest" else {}
+    if a.profile:
+        sizes["profile"] = a.profile
     pols = a.policies.split(",")
     with ThreadPoolExecutor(len(pols)) as ex:
         futs = {pol: ex.submit(run_policy, a.service, a.port + i, pol, seeds, sizes)

@@ -70,3 +70,19 @@ planner. Over HTTP + audit (`world_run.py --stage=2`), mean quarter_score vs sta
 
 Stage-2 start losses over HTTP equal the in-process reference exactly (seeds 0-7).
 A naive stage-1 port scores 53.5 in-process. Raw: `s2/http_c7a361f.json`, `s2/http_8eab7d0.json`.
+
+## Stage 3 (world_3), `sim/s3/`
+
+`s3/fake3.py` + `s3/policies3.py` (start per L151, bundle planner), `s3/run3.py`. Over HTTP with
+world_3 audit against d6664cc, seeds 0-5, limit relaxed to 30 s because this Mac's load average
+was 30-100 from unrelated work (loss only; timing must come from the container / isolated
+harness). Mean quarter_score vs start:
+
+| profile | default @ d6664cc | my bundle planner (in-process) |
+|---|---|---|
+| standard  | 63.38 | 58.4 |
+| shared    | 75.27 | 72.0 |
+| staggered | 76.40 | 72.3 |
+
+Audit clean on all 18 quarters. PLAN_POLICY=start equals my independent reference exactly on
+seeds 0-2 of every profile. Raw: `s3/http_d6664cc_<profile>.{txt,json}`.
