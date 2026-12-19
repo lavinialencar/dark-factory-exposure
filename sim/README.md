@@ -86,3 +86,8 @@ harness). Mean quarter_score vs start:
 
 Audit clean on all 18 quarters. PLAN_POLICY=start equals my independent reference exactly on
 seeds 0-2 of every profile. Raw: `s3/http_d6664cc_<profile>.{txt,json}`.
+
+Candidate f8fec2a, same sweep (limit 30 s, load 9-12): standard 64.90, shared 75.92, staggered
+77.62; audit clean on all 18 quarters; start losses identical to d6664cc and the reference.
+Slowest request seen 1.46 s (shared seed 4, plan) under load ~12; not a container measurement.
+Raw: `s3/http_f8fec2a_<profile>.{txt,json}`.
