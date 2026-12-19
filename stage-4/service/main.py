@@ -43,6 +43,17 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".png": "image/png", ".ico": "image/x-icon"}
 
 
+def settle():
+    """The state is millions of long-lived objects. A full garbage collection walks all of
+    them and can land on any request, so whatever survives a state change is moved out of
+    the collector's sight (gc.freeze; reference counting still frees it when it goes).
+    Cyclic garbage frozen this way would never be freed, and a plan's closures form cycles
+    that hold the whole state, so it is collected first: that walks only the objects made
+    since the last freeze."""
+    gc.collect()
+    gc.freeze()
+
+
 class Reply(Exception):
     def __init__(self, status, code, message):
         self.status, self.code, self.message = status, code, message
@@ -114,10 +125,7 @@ class Service:
         # Before serving (start has a minute): every past day's summary parts.
         for did in self.state.dep_order:
             self.state.warm_dep(did)
-        # The state is millions of long-lived objects. A full garbage collection walks all
-        # of them and can land on any request, so whatever survives a state change is moved
-        # out of the collector's sight (reference counting still frees it when it goes).
-        gc.freeze()
+        settle()
 
     def _warm_past(self, st, until=None):
         """After a replay, work out the past days' summary parts in the background, one
@@ -141,7 +149,7 @@ class Service:
                 time.sleep(0.002)
             with self.lock:
                 if self.state is st:
-                    gc.freeze()
+                    settle()
         threading.Thread(target=run, daemon=True).start()
 
     @staticmethod
@@ -174,7 +182,11 @@ class Service:
                 try:
                     return getattr(self, "h_" + name)(raw)
                 finally:
-                    gc.freeze()
+                    # An import collected before its replay (whose objects all live on).
+                    if name == "import_":
+                        gc.freeze()
+                    else:
+                        settle()
         if any(match(segs, p) is not None for _m, p, *_ in ROUTES) or \
                 any(k[1] == tuple(segs) for k in OPEN_ROUTES):
             route = None
@@ -195,7 +207,7 @@ class Service:
                 return err(e.status, e.code, e.message)
             finally:
                 if idem:
-                    gc.freeze()
+                    settle()
 
     def _run(self, name, kinds, idem, ids, path, query, headers, raw):
         st = self.state
@@ -300,6 +312,7 @@ class Service:
 
     def h_import_(self, raw):
         began = time.monotonic()
+        gc.collect()   # garbage made since the last settle(), before the replay is frozen
         try:
             doc = V.parse_json(raw)
             V.obj(doc, ("format", "records", "checksum"))
