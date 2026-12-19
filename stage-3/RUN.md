@@ -6,7 +6,7 @@ Python 3.12 (standard library only), and nothing is fetched at run time.
 ## Build and start (from a fresh clone)
 
 ```sh
-cd stage-1
+cd stage-3
 docker build -t exposure .
 docker run --rm -e PORT=8080 -p 8080:8080 -v exposure-data:/data exposure
 ```
@@ -39,8 +39,9 @@ any other host.
 
 1. Paste the ops token (the `ops_token` given at reset) into **Ops token**.
 2. Press **Open**. The summary and the first 50 open exposures appear.
-Each exposure row also lists the top-level packages it comes in through (`via ...`).
 3. Use **Ecosystem** to filter and **Refresh** to read the fleet again; both
    keep the token you opened with.
+
+Each exposure row also lists the top-level packages it comes in through (`via ...`).
 
 Any other token (unknown, team, feed or scanner) shows an error and no fleet data.
