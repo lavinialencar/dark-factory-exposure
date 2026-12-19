@@ -11,7 +11,6 @@ Every policy returns {(deployment_id, pk): (version key, release text)} that obe
     exposure (rule 4).
 """
 
-import heapq
 import os
 
 from state import fix_by_for
@@ -104,12 +103,16 @@ OPEN_PENALTY = 3
 BACKLOG_CAP = 30
 
 
+# The horizon counts at most this many days until the next plannable day.
+GAP_CAP = 7
+
+
 def _options(state, day, cands, backlog):
-    """For each candidate pair: {version key: (net value, text)} over the versions
-    that close at least one of its open exposures."""
+    """For each candidate pair: (deployment_id, pk, {version key: (net value, text)}) over
+    the versions that close at least one of its open exposures."""
     out = []
     for dep, pk, cur, exps, newer in cands:
-        horizon = max(_gap(dep, day), backlog)
+        horizon = max(min(_gap(dep, day), GAP_CAP), backlog)
         crit = dep.criticality
         open_ids = set(exps)
         close_cost = {aid: _cost(state.advisories[aid], crit, exp.fix_by, day, horizon)
@@ -130,124 +133,122 @@ def _options(state, day, cands, backlog):
     return out
 
 
-def _best(opts):
-    """Highest net value; ties go to the newest version."""
-    best = None
-    for vk, (net, text) in opts.items():
-        if best is None or (net, vk) > (best[0], best[1]):
-            best = (net, vk, text)
-    return best
-
-
 def plan_default(state, day, slots):
-    """Greedy on avoided loss per slot, with shared slots.
+    """Greedy on avoided loss per slot, with shared slots (optimizer's measured rule).
 
-    Each pair's options are the versions that close at least one of its open
-    exposures, valued by the weight the closed exposures would accrue over a horizon
-    (until its next plannable day, or the backlog of pairs per slot if longer) minus
-    OPEN_PENALTY times the weight of exposures the version would newly open.
+    Each pair's options are the versions that close at least one of its open exposures,
+    valued by the weight the closed exposures would accrue over a horizon h minus
+    OPEN_PENALTY times the weight of exposures the version would newly open;
+    h = max(min(gap to the next plannable day, GAP_CAP), backlog), where backlog is
+    the number of units (plain pairs, plus distinct wren/heron/crane packages) per slot.
 
-    A slot is a group: one plain pair at its best version, or one (wren/heron/crane
-    package, version) with every unassigned pair for which that version has positive
-    value. Groups are taken by total value, highest first (lazy greedy), until `slots`
-    slots are used or no pair is left; pairs left over then join an already taken
-    shared slot of their package when that has positive value for them.
+    Loop: every unassigned wren/heron/crane pair joins an already taken slot of its
+    package at its best positive value (free); then, while slots remain, take the unit
+    of highest value: a plain pair at its best version, or a (package, version) slot
+    valued by the positive values of the unassigned pairs it would take. Ties: plain
+    before shared, then the newer version. When only units of no positive value remain,
+    pairs first join taken slots at any value, then one slot is taken for the single
+    best pair. So with slots left, no pair that an upgrade could fix stays unassigned
+    (rule 4), and the slots taken never exceed `slots` (rule 3).
 
-    Rule 4: while slots remain, a group is taken for any unassigned pair, even at no
-    or negative value (its best version), so a plan stops short of `slots` only when
-    every candidate pair has an upgrade.
+    Riders: a deployment that may be planned today, runs the package of a taken shared
+    slot at an older version, and has no candidate pair for it, also gets the upgrade
+    when the version is inside no known range; it takes no extra slot.
     """
     if slots <= 0:
         return {}
     cands = list(candidates(state, day))
     if not cands:
         return {}
-    backlog = min(BACKLOG_CAP, -(-len(cands) // slots))
-    pairs = _options(state, day, cands, backlog)
+    shared_pkgs = {pk for _d, pk, *_ in cands if pk[0] != "plain"}
+    units = len(shared_pkgs) + sum(1 for _d, pk, *_ in cands if pk[0] == "plain")
+    backlog = min(BACKLOG_CAP, -(-units // slots))
+    pairs = {(did, pk): opts for did, pk, opts in _options(state, day, cands, backlog)}
+    order = sorted(pairs)
 
-    # group id -> list of (pair index, net) for positive-value members
-    members = {}
-    for i, (did, pk, opts) in enumerate(pairs):
-        if pk[0] == "plain":
-            net, vk, _t = _best(opts)
-            members[("plain", did, pk, vk)] = [(i, net)]
-        else:
-            for vk, (net, _t) in opts.items():
-                if net > 0:
-                    members.setdefault(("shared", pk, vk), []).append((i, net))
-
-    assigned = {}  # pair index -> version key
+    chosen = {}    # (did, pk) -> (vk, text)
+    groups = {}    # (pk, vk) -> text, the shared slots taken
+    by_pkg = {}    # pk -> version keys of taken shared slots
+    unassigned = set(pairs)
     used = 0
-    taken = {}     # pk -> list of version keys with a taken shared slot
 
-    def value(gid):
-        mem = members[gid]
-        if gid[0] == "plain":
-            return mem[0][1] if mem[0][0] not in assigned else None
-        live = [n for i, n in mem if i not in assigned]
-        return sum(live) if live else None
-
-    heap = []
-    for gid in members:
-        v = value(gid)
-        if v is not None:
-            heap.append((-v, gid))
-    heapq.heapify(heap)
-    while heap and used < slots:
-        negv, gid = heapq.heappop(heap)
-        v = value(gid)
-        if v is None:
-            continue
-        if -negv != v:
-            heapq.heappush(heap, (-v, gid))
-            continue
-        used += 1
-        if gid[0] == "plain":
-            assigned[members[gid][0][0]] = gid[3]
-        else:
-            _s, pk, vk = gid
-            for i, _n in members[gid]:
-                if i not in assigned:
-                    assigned[i] = vk
-            taken.setdefault(pk, []).append(vk)
-
-    # Rule 4: slots left over, so every remaining pair gets an upgrade.
-    if used < slots:
-        rest = [i for i in range(len(pairs)) if i not in assigned]
-        rest.sort(key=lambda i: (-_best(pairs[i][2])[0], pairs[i][0], pairs[i][1]))
-        for i in rest:
-            if i in assigned:
+    def joins(allow_negative=False):
+        for pair in order:
+            if pair not in unassigned or pair[1][0] == "plain":
                 continue
-            did, pk, opts = pairs[i]
-            if pk[0] != "plain":
-                joined = [(opts[vk][0], vk) for vk in taken.get(pk, ()) if vk in opts]
-                if joined:
-                    assigned[i] = max(joined)[1]
+            best = None
+            for vk in by_pkg.get(pair[1], ()):
+                if vk not in pairs[pair]:
                     continue
-            if used >= slots:
+                net, text = pairs[pair][vk]
+                if net > 0 or allow_negative:
+                    if best is None or (net, vk) > (best[0], best[1]):
+                        best = (net, vk, text)
+            if best is not None:
+                chosen[pair] = (best[1], best[2])
+                unassigned.discard(pair)
+
+    while True:
+        joins()
+        if used >= slots or not unassigned:
+            break
+        best = None    # (value, plain?, kind, ...)
+        sums = {}      # (pk, vk) -> [positive sum, text, max net]
+        for pair in order:
+            if pair not in unassigned:
                 continue
-            net, vk, _t = _best(opts)
-            used += 1
-            assigned[i] = vk
-            if pk[0] != "plain":
-                taken.setdefault(pk, []).append(vk)
-                # pairs of this package whose options include vk share the new slot
-                for j in rest:
-                    if j not in assigned and pairs[j][1] == pk and vk in pairs[j][2] \
-                            and pairs[j][2][vk][0] > 0:
-                        assigned[j] = vk
+            opts = pairs[pair]
+            if pair[1][0] == "plain":
+                vk, (net, text) = max(opts.items(), key=lambda kv: (kv[1][0], kv[0]))
+                cand = (net, 1, "p", pair, vk, text)
+                if best is None or cand[:2] > best[:2]:
+                    best = cand
+            else:
+                for vk, (net, text) in opts.items():
+                    u = sums.get((pair[1], vk))
+                    if u is None:
+                        u = sums[(pair[1], vk)] = [0, text, net]
+                    if net > 0:
+                        u[0] += net
+                    if net > u[2]:
+                        u[2] = net
+        for (pk, vk), (total, text, top) in sums.items():
+            v = total if total > 0 else top
+            cand = (v, 0, "g", pk, vk, text)
+            if best is None or cand[:2] > best[:2] or (
+                    cand[:2] == best[:2] and best[2] == "g" and pk == best[3] and vk > best[4]):
+                best = cand
+        if best is None:
+            break
+        if best[0] <= 0:
+            before = len(unassigned)
+            joins(allow_negative=True)
+            if len(unassigned) < before:
+                continue
+        used += 1
+        if best[2] == "p":
+            chosen[best[3]] = (best[4], best[5])
+            unassigned.discard(best[3])
+        else:
+            _v, _p, _g, pk, vk, text = best
+            groups[(pk, vk)] = text
+            by_pkg.setdefault(pk, []).append(vk)
+            if best[0] <= 0:
+                single = max((pairs[p][vk][0], p) for p in unassigned
+                             if p[1] == pk and vk in pairs[p])[1]
+                chosen[single] = (vk, text)
+                unassigned.discard(single)
 
-    # Free riders: join an already taken shared slot when it helps.
-    for i, (did, pk, opts) in enumerate(pairs):
-        if i in assigned or pk[0] == "plain":
+    for (pk, vk), text in sorted(groups.items()):
+        if state.inside_set(pk, vk) or (pk, vk) in state.yanked:
             continue
-        joined = [(opts[vk][0], vk) for vk in taken.get(pk, ()) if vk in opts]
-        if joined:
-            net, vk = max(joined)
-            if net > 0:
-                assigned[i] = vk
-
-    return {(pairs[i][0], pairs[i][1]): (vk, pairs[i][2][vk][1]) for i, vk in assigned.items()}
+        for did in sorted(state.deps_by_pkg.get(pk, ())):
+            if (did, pk) in chosen or (did, pk) in pairs:
+                continue
+            dep = state.deployments[did]
+            if dep.keys[pk] < vk and dep.plannable(day):
+                chosen[(did, pk)] = (vk, text)
+    return chosen
 
 
 POLICIES = {"start": plan_start, "default": plan_default}
