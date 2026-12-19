@@ -1,0 +1,25 @@
+{
+ "default": [
+  {
+   "seed": 0,
+   "loss": 58212744,
+   "slowest": 0.058,
+   "calls": 10337,
+   "secs": 14.2
+  },
+  {
+   "seed": 1,
+   "loss": 93301170,
+   "slowest": 0.051,
+   "calls": 9774,
+   "secs": 14.9
+  },
+  {
+   "seed": 2,
+   "loss": 104727899,
+   "slowest": 0.271,
+   "calls": 10486,
+   "secs": 17.6
+  }
+ ]
+}
