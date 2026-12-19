@@ -11,6 +11,7 @@ Every policy returns {(deployment_id, pk): (version key, release text)} that obe
     exposure (rule 4).
 """
 
+import heapq
 import os
 
 from state import fix_by_for
@@ -172,72 +173,107 @@ def plan_default(state, day, slots):
     unassigned = set(pairs)
     used = 0
 
-    def joins(allow_negative=False):
-        for pair in order:
-            if pair not in unassigned or pair[1][0] == "plain":
+    # Units. A plain pair's value never changes; a shared slot's value is the sum of the
+    # positive values of its unassigned pairs (or, with none positive, the best value
+    # among them), which only falls as pairs are assigned, so a lazily re-scored heap
+    # yields the exact best unit at each step.
+    members = {}   # (pk, vk) -> [(pair, net)]
+    pkg_pairs = {} # pk -> wren/heron/crane pairs of that package, in order
+    heap = []
+    for idx, pair in enumerate(order):
+        opts = pairs[pair]
+        if pair[1][0] == "plain":
+            vk, (net, text) = max(opts.items(), key=lambda kv: (kv[1][0], kv[0]))
+            heap.append((-net, 0, idx, pair, vk, text))
+        else:
+            pkg_pairs.setdefault(pair[1], []).append(pair)
+            for vk, (net, _t) in opts.items():
+                members.setdefault((pair[1], vk), []).append((pair, net))
+    newest_first = {}
+    for pk, vk in members:
+        newest_first.setdefault(pk, []).append(vk)
+    for pk, vks in newest_first.items():
+        vks.sort(reverse=True)
+        for rank, vk in enumerate(vks):
+            text = pairs[members[(pk, vk)][0][0]][vk][1]
+            heap.append((None, 1, pk, rank, vk, text))
+
+    def group_value(g):
+        total, top = 0, None
+        for pair, net in members[g]:
+            if pair in unassigned:
+                if net > 0:
+                    total += net
+                if top is None or net > top:
+                    top = net
+        if top is None:
+            return None
+        return total if total > 0 else top
+
+    heap = [e if e[0] is not None else (-group_value((e[2], e[4])), 1, e[2], e[3], e[4], e[5])
+            for e in heap]
+    heapq.heapify(heap)
+
+    def join_package(pk, allow_negative):
+        """Unassigned pairs of pk join a taken slot of pk at their best value (no slot)."""
+        taken = by_pkg.get(pk, ())
+        for pair in pkg_pairs.get(pk, ()):
+            if pair not in unassigned:
                 continue
             best = None
-            for vk in by_pkg.get(pair[1], ()):
-                if vk not in pairs[pair]:
-                    continue
-                net, text = pairs[pair][vk]
-                if net > 0 or allow_negative:
-                    if best is None or (net, vk) > (best[0], best[1]):
-                        best = (net, vk, text)
+            for vk in taken:
+                opt = pairs[pair].get(vk)
+                if opt is not None and (opt[0] > 0 or allow_negative):
+                    if best is None or (opt[0], vk) > (best[0], best[1]):
+                        best = (opt[0], vk, opt[1])
             if best is not None:
                 chosen[pair] = (best[1], best[2])
                 unassigned.discard(pair)
 
-    while True:
-        joins()
-        if used >= slots or not unassigned:
-            break
-        best = None    # (value, plain?, kind, ...)
-        sums = {}      # (pk, vk) -> [positive sum, text, max net]
-        for pair in order:
-            if pair not in unassigned:
+    negative = False
+    while used < slots and unassigned:
+        while heap:
+            top = heap[0]
+            if top[1] == 0:
+                if top[3] in unassigned:
+                    break
+                heapq.heappop(heap)
                 continue
-            opts = pairs[pair]
-            if pair[1][0] == "plain":
-                vk, (net, text) = max(opts.items(), key=lambda kv: (kv[1][0], kv[0]))
-                cand = (net, 1, "p", pair, vk, text)
-                if best is None or cand[:2] > best[:2]:
-                    best = cand
+            v = group_value((top[2], top[4]))
+            if v is None:
+                heapq.heappop(heap)
+            elif -top[0] != v:
+                heapq.heapreplace(heap, (-v, 1, top[2], top[3], top[4], top[5]))
             else:
-                for vk, (net, text) in opts.items():
-                    u = sums.get((pair[1], vk))
-                    if u is None:
-                        u = sums[(pair[1], vk)] = [0, text, net]
-                    if net > 0:
-                        u[0] += net
-                    if net > u[2]:
-                        u[2] = net
-        for (pk, vk), (total, text, top) in sums.items():
-            v = total if total > 0 else top
-            cand = (v, 0, "g", pk, vk, text)
-            if best is None or cand[:2] > best[:2] or (
-                    cand[:2] == best[:2] and best[2] == "g" and pk == best[3] and vk > best[4]):
-                best = cand
-        if best is None:
+                break
+        if not heap:
             break
-        if best[0] <= 0:
+        best = heap[0]
+        value = -best[0]
+        if value <= 0 and not negative:
+            # Only units of no positive value remain: pairs first join taken slots
+            # at any value (rule 4), then slots go to single best pairs.
+            negative = True
             before = len(unassigned)
-            joins(allow_negative=True)
+            for pk in list(by_pkg):
+                join_package(pk, True)
             if len(unassigned) < before:
                 continue
+        heapq.heappop(heap)
         used += 1
-        if best[2] == "p":
+        if best[1] == 0:
             chosen[best[3]] = (best[4], best[5])
             unassigned.discard(best[3])
         else:
-            _v, _p, _g, pk, vk, text = best
+            _v, _k, pk, _r, vk, text = best
             groups[(pk, vk)] = text
             by_pkg.setdefault(pk, []).append(vk)
-            if best[0] <= 0:
-                single = max((pairs[p][vk][0], p) for p in unassigned
-                             if p[1] == pk and vk in pairs[p])[1]
+            if value <= 0:
+                single = max((net, pair) for pair, net in members[(pk, vk)]
+                             if pair in unassigned)[1]
                 chosen[single] = (vk, text)
                 unassigned.discard(single)
+            join_package(pk, negative)
 
     for (pk, vk), text in sorted(groups.items()):
         if state.inside_set(pk, vk) or (pk, vk) in state.yanked:
