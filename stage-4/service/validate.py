@@ -15,11 +15,13 @@ class Invalid(Exception):
 
 
 def _no_dup_pairs(pairs):
-    out = {}
-    for k, v in pairs:
-        if k in out:
-            raise Invalid("duplicate key %r" % k)
-        out[k] = v
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        seen = set()
+        for k, _v in pairs:
+            if k in seen:
+                raise Invalid("duplicate key %r" % k)
+            seen.add(k)
     return out
 
 
