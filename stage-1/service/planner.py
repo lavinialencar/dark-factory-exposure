@@ -65,64 +65,70 @@ def _gap(dep, day):
     return 7
 
 
-def _cost(state, adv, crit, fix_by, day, horizon):
-    """Weight an exposure accrues over [day, day + horizon), in thousandths.
+def _cost(adv, crit, fix_by, day, horizon):
+    """Weight an exposure accrues over [day, day + horizon) if left open (§11).
 
-    An advisory not yet exploited counts its likelihood (per mille) as the chance that
-    the x10 exploited factor applies.
+    The x10 factor counts only once the advisory is flagged exploited: flags come
+    later than publication, and guessing them ahead steals slots from known risk.
     """
-    base = crit * adv.severity
-    if adv.exploited_day is not None and adv.exploited_day <= day:
-        mult = 10000
-    else:
-        mult = 1000 + 9 * adv.likelihood
-    total = 0
-    for t in range(day, day + horizon):
-        total += base * mult * (5 if t > fix_by else 1)
-    return total
+    end = day + horizon
+
+    def from_(x):  # days t in [day, end) with t >= x
+        return min(horizon, max(0, end - max(x, day)))
+
+    ex = from_(adv.exploited_day) if adv.exploited_day is not None else 0
+    od = from_(fix_by + 1)
+    both = from_(max(adv.exploited_day, fix_by + 1)) if adv.exploited_day is not None else 0
+    # w(t) = base * (1 + 9[exploited]) * (1 + 4[overdue])
+    return crit * adv.severity * (horizon + 9 * ex + 4 * od + 36 * both)
+
+
+# Exposures a version would newly open count this many times their weight.
+OPEN_PENALTY = 3
+# Longest backlog horizon, in days.
+BACKLOG_CAP = 30
 
 
 def plan_default(state, day, slots):
     """Greedy on avoided loss.
 
-    For each pair, pick the newer released version with the largest net benefit:
-    the weight its closed exposures would accrue until the deployment's next window,
-    minus the weight of exposures the new version would open over the same span.
-    Only versions that close at least one open exposure are eligible (rule 4).
-    Pairs are taken by net benefit, highest first, ties by deployment_id then package.
+    Horizon: a pair not upgraded today waits at least until its next window, and when
+    slots bind, about (candidate pairs / slots) days in the queue; h = max(gap, backlog).
+    For each pair, pick the newer released version with the largest net benefit: the
+    weight its closed exposures would accrue over h, minus OPEN_PENALTY times the weight
+    of exposures it would newly open. Ties go to the newest such version. Only versions
+    that close at least one open exposure are eligible (rule 4). Pairs are taken by net
+    benefit, highest first, ties by deployment_id then package, up to `slots`.
     """
     from state import fix_by_for
 
+    if slots <= 0:
+        return {}
+    cands = list(candidates(state, day))
+    backlog = min(BACKLOG_CAP, -(-len(cands) // slots)) if cands else 1
     pairs = []
-    for dep, pkg, cur, exps, newer in candidates(state, day):
-        horizon = _gap(dep, day)
+    for dep, pkg, cur, exps, newer in cands:
+        horizon = max(_gap(dep, day), backlog)
         crit = dep.criticality
         open_ids = set(exps)
-        close_cost = {aid: _cost(state, state.advisories[aid], crit, exp.fix_by, day, horizon)
+        close_cost = {aid: _cost(state.advisories[aid], crit, exp.fix_by, day, horizon)
                       for aid, exp in exps.items()}
         best = None
-        for _vk, v in newer:
+        for _vk, v in newer:  # oldest first; >= keeps the newest on a tie
             inside = state.inside_set(pkg, v)
             closed = open_ids - inside
             if not closed:
                 continue
-            gain = sum(close_cost[a] for a in closed)
-            loss = 0
+            net = sum(close_cost[a] for a in closed)
             for a in inside - open_ids:
                 adv = state.advisories[a]
-                loss += _cost(state, adv, crit, fix_by_for(day, adv.severity), day, horizon)
-            net = gain - loss
-            # Ties: fewer exposures left open, then the newer version.
-            key = (net, -len(inside), _vk)
-            if best is None or key > best[0]:
-                best = (key, v)
+                net -= OPEN_PENALTY * _cost(adv, crit, fix_by_for(day, adv.severity), day, horizon)
+            if best is None or net >= best[0]:
+                best = (net, v)
         if best is not None:
-            pairs.append((-best[0][0], dep.deployment_id, pkg, best[1]))
+            pairs.append((-best[0], dep.deployment_id, pkg, best[1]))
     pairs.sort()
-    chosen = {}
-    for _n, did, pkg, v in pairs[:slots]:
-        chosen[(did, pkg)] = v
-    return chosen
+    return {(did, pkg): v for _n, did, pkg, v in pairs[:slots]}
 
 
 POLICIES = {"start": plan_start, "default": plan_default}
