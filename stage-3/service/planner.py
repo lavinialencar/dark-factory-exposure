@@ -601,8 +601,9 @@ def plan_default(state, day, slots):
             continue
         before = set(plan.used)
         take(unit)
-        for s in plan.used - before:
-            for other in units_of_slot.get(s, ()):
+        # Sorted, so the order (and so the plan) is the same in every process.
+        for s in sorted(plan.used - before):
+            for other in sorted(units_of_slot.get(s, ()), key=unit_rank):
                 q = priority(other)
                 if q is not None:
                     if q == float("inf"):

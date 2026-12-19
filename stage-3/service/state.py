@@ -394,7 +394,7 @@ class State:
         for exp in self.open[dep.deployment_id].values():
             if exp.pk in new_text:
                 exp.set_shown(op["day"], new_text[exp.pk], dep.via[exp.pk])
-        for pk in set(old_text) | set(new_text):
+        for pk in sorted(set(old_text) | set(new_text)):
             holders = self.deps_by_pkg.setdefault(pk, set())
             if pk in new_text:
                 holders.add(dep.deployment_id)
