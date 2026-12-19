@@ -230,3 +230,4 @@ strictest reading where the spec is silent; the reason follows the line.
 
 ### Open risks recorded by lead
 - R1 stage-2/RUN.md line 9 says `cd stage-1` (copied from stage 1). The harness builds stage-2/Dockerfile directly, so checks are unaffected, but a person following RUN.md by hand builds the stage-1 service. Found by surface after stage 2 was frozen and stage-3.md opened; left unedited per the freeze rule. From stage 3 on, the delivery line passes only when RUN.md is run literally from a fresh clone and starts that stage's service.
+- R2 stage-3 responses on a kept-alive connection take ~40–50 ms each (headers and body written in separate sends; Nagle/delayed-ACK). Inside the 1 s limit and no spec rule broken; deferred to stage-4/ so stage 3 needn't be re-verified. Stages 1–3 carry it.
