@@ -20,12 +20,12 @@ except Exception as e:           # httpx missing or kit absent
     WHY = repr(e)
 
 
-def play(url, seed, profile="standard", days=None, **size):
+def play(url, seed, profile="standard", audit_days=None, **size):
     svc = sim.Http(url)
     try:
         w = sim.World(sim.make_quarter(seed, profile=profile, **size), svc, 3)
         w.play()
-        sim.audit(w, days)
+        sim.audit(w, audit_days)
         return {"seed": seed, "loss": w.result.loss, "days": w.result.days, "calls": svc.calls,
                 "slowest": round(svc.slowest, 3)}
     finally:

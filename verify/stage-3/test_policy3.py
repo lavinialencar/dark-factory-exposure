@@ -91,10 +91,10 @@ class Policy3(Scen):
         self.adv("A1", "wren", "lib", [rng(None, "1.1.0")], 99)
         self.adv("A2", "wren", "solo", [rng(None, "1.1.0")], 5)
         self.runs("d1", [("wren", "lib", "1.0.0"), ("wren", "app", "1.0.0"), ("wren", "solo", "1.0.0")])
-        want, got, amb = self.expect(0, 3)                               # solo is added by the first walk, then no set fits
+        want, got, amb = self.expect(0, 2)                               # solo is added by the first walk, then the set does not fit
         self.assertEqual([(u["package"]) for u in got], ["solo"])
         self.assertEqual(got, want)
-        want, got, amb = self.expect(1, 4)
+        want, got, amb = self.expect(1, 3)
         self.assertEqual(sorted(u["package"] for u in got), ["app", "lib", "solo"])
         self.assertEqual(got, want)
 
@@ -114,12 +114,12 @@ class Policy3(Scen):
                 for t in texts[p]:
                     needs = []
                     for n in rnd.sample([x for x in names if x != p], rnd.randint(0, min(2, len(names) - 1))):
-                        pair = sorted(rnd.sample(texts[n], 2), key=lambda x: ref.cmp_key(eco or "plain", x)) if len(texts[n]) > 1 else [texts[n][0], None]
+                        pair = sorted(rnd.sample(texts[n], 2), key=texts[n].index) if len(texts[n]) > 1 else [texts[n][0], None]
                         needs.append((n, pair[0] if rnd.random() < 0.6 else None, pair[1] if rnd.random() < 0.8 else None))
                     self.rel(eco, p, t, needs)
             for i in range(rnd.randint(2, 5)):
                 p = rnd.choice(names)
-                t = sorted(texts[p], key=lambda x: ref.cmp_key(eco or "plain", x))
+                t = texts[p]
                 a, b = sorted(rnd.sample(range(len(t)), 2))
                 self.adv(f"A{i}", eco, p, [rng(t[a] if rnd.random() < 0.5 else None, t[b])], rnd.randint(1, 100))
             for d in deps:

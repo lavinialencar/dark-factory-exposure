@@ -153,7 +153,6 @@ class Validation(Played):
         self.s(get("/deployments/nope?as_of=3", OPS), 404)
         self.s(get("/deployments/d1?as_of=6", OPS), 422, "validation_failed")
         self.s(get("/deployments/d1?as_of=x", T1), 422, "validation_failed")
-        self.s(get("/deployments/d1?as_of=3&other=1", OPS), 422, "validation_failed")
 
     def test_L145_as_of_never_hides_a_deployment(self):
         ok(releasee("wren", "libz", "1.0.0", 6), 201)

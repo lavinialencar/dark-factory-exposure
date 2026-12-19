@@ -103,7 +103,7 @@ class FromStage2(T):
     def test_L147_releases_require_nothing_and_ecosystems_are_kept(self):
         doc, keyed, snap, h, probe = self.make_export()
         self.import_it(doc)
-        self.s(put(rel_body("wren", "libz", "1.0.0", [entry("heron-lib")], day=12)), 409, "already_released")
+        self.s(put(rel_body("wren", "libz", "1.0.0", [entry("heron-lib")], day=12), token="feed-2"), 409, "already_released")
         es = full_exposures()
         self.assertTrue(es)
         self.assertEqual({e["ecosystem"] for e in es} <= {"wren", "heron", "crane"}, True)
@@ -147,7 +147,7 @@ class FromStage2(T):
         doc, keyed, snap, h, probe = self.make_export()
         self.import_it(doc)
         now = (full_exposures(), get("/summary", OPS).full, get("/deployments/d1", OPS).full)
-        ok(releasee("wren", "tick", "1.0.0", 20), 201)
+        ok(releasee("wren", "tick", "1.0.0", 20, token="feed-2"), 201)
         ok(scane("d3", [("wren", "libz", "1.0.0")], 21), 200)
         self.assertEqual(full_exposures(as_of=11), now[0])
         self.assertEqual(summary_at(11).full, now[1])

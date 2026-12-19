@@ -16,8 +16,8 @@ def rel_body(eco, pkg, ver, requires=None, day=0, **extra):
     return b
 
 
-def put(body, **kw):
-    return post("/releases", FEED, body, **kw)
+def put(body, token=FEED, **kw):
+    return post("/releases", token, body, **kw)
 
 
 def entry(pkg="libz", i=None, f=None):
@@ -25,6 +25,11 @@ def entry(pkg="libz", i=None, f=None):
 
 
 class Requires(T):
+    def chk(self, r, status, why):
+        self.assertEqual(r.status, status, f"{why}: {r!r}")
+        if status == 422:
+            self.assertEqual(r.code, "validation_failed", why)
+
     # ---------------------------------------------------------------- L128: shape
     def test_L128_a_release_may_carry_requires(self):
         for eco in ECOS:
@@ -81,8 +86,8 @@ class Requires(T):
     def test_L128_bounds_are_versions_of_the_ecosystem(self):
         for eco in ECOS:
             for bad in INVALID[eco][:8]:
-                self.s(put(rel_body(eco, "app", CHAINS[eco][0], [entry("libz", bad, None)])), 422, f"{eco} introduced {bad!r}")
-                self.s(put(rel_body(eco, "app", CHAINS[eco][0], [entry("libz", None, bad)])), 422, f"{eco} fixed {bad!r}")
+                self.chk(put(rel_body(eco, "app", CHAINS[eco][0], [entry("libz", bad, None)])), 422, f"{eco} introduced {bad!r}")
+                self.chk(put(rel_body(eco, "app", CHAINS[eco][0], [entry("libz", None, bad)])), 422, f"{eco} fixed {bad!r}")
         # valid in heron but not in plain, and the other way round
         self.s(put(rel_body("plain", "app", "1.0.0", [entry("libz", "1.0", None)])), 422, "validation_failed")
         self.s(put(rel_body("heron", "app", "1.0", [entry("libz", "1.0", None)])), 201)
@@ -101,15 +106,15 @@ class Requires(T):
             i = 0
             for lo, hi in ((c[1], c[2]), (c[3], c[8] if len(c) > 8 else c[-1]), (c[0], c[-1])):
                 i += 1
-                self.s(put(rel_body(eco, f"p{i}", c[0], [entry("libz", lo, hi)])), 201, f"{eco} {lo!r}<{hi!r}")
-            self.s(put(rel_body(eco, "pr", c[0], [entry("libz", c[3], c[2])])), 422, f"{eco} reversed")
-            self.s(put(rel_body(eco, "pe", c[0], [entry("libz", c[3], c[3])])), 422, f"{eco} equal")
+                self.chk(put(rel_body(eco, f"p{i}", c[0], [entry("libz", lo, hi)])), 201, f"{eco} {lo!r}<{hi!r}")
+            self.chk(put(rel_body(eco, "pr", c[0], [entry("libz", c[3], c[2])])), 422, f"{eco} reversed")
+            self.chk(put(rel_body(eco, "pe", c[0], [entry("libz", c[3], c[3])])), 422, f"{eco} equal")
             for group in EQUAL[eco]:
                 for a in group:
                     for b in group:
                         if a != b:
-                            self.s(put(rel_body(eco, "pq", c[0], [entry("libz", a, b)])), 422,
-                                   f"{eco}: {a!r} and {b!r} are the same version")
+                            self.chk(put(rel_body(eco, "pq", c[0], [entry("libz", a, b)])), 422,
+                                     f"{eco}: {a!r} and {b!r} are the same version")
         # numeric order, not text order
         self.s(put(rel_body("plain", "pn", "1.0.0", [entry("libz", "1.9.0", "1.10.0")])), 201)
         self.s(put(rel_body("plain", "pn2", "1.0.0", [entry("libz", "1.10.0", "1.9.0")])), 422, "validation_failed")

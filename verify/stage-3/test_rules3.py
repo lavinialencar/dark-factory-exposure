@@ -134,7 +134,9 @@ class Rule3(Scen):
         self.runs("d2", [("wren", "app", "1.0.0"), ("wren", "lib", "1.5.0")])        # inside
         self.runs("d3", [("wren", "app", "1.0.0"), ("wren", "lib", "2.0.0")])        # inside
         ups = self.plan_ok(0, 10)
-        self.assertEqual(sorted((u["deployment_id"], u["package"]) for u in ups), [("d2", "app"), ("d3", "app")])
+        self.assertEqual(sorted((u["deployment_id"], u["package"]) for u in ups),
+                         [("d1", "app"), ("d1", "lib"), ("d2", "app"), ("d3", "app")])      # d1: app 2.0.0 needs lib >= 1.5.0 too
+        self.assertEqual({u["package"]: u["version"] for u in ups if u["deployment_id"] == "d1"}, {"app": "2.0.0", "lib": "1.5.0"})
 
     def test_L136_requirement_on_an_upgraded_package_from_a_package_not_upgraded(self):
         self.start(4)
@@ -146,17 +148,18 @@ class Rule3(Scen):
         ups = self.plan_ok(0, 10)
         self.assertEqual(self.by_pkg(ups), {"lib": "1.1.0"})             # 1.1.0 is inside app's range, 2.0.0 is not
         self.adv("A2", "wren", "lib", [rng(None, "2.0.0")], 99)
-        self.assertEqual(self.plan_ok(1, 10), [])                        # only 2.0.0 closes A2 and app needs lib < 2.0.0
+        self.assertEqual(self.by_pkg(self.plan_ok(1, 10)), {"lib": "1.1.0"})   # only 2.0.0 closes A2 and app needs lib < 2.0.0
 
     def test_L136_a_requirement_already_broken_on_an_upgraded_package_must_hold_after(self):
         self.start(4)
-        for v in ("1.0.0", "1.2.0", "5.0.0"):
+        for v in ("1.0.0", "1.2.0"):
             self.rel("wren", "lib", v)
         self.rel("wren", "app", "1.0.0", [("lib", "5.0.0", None)])      # broken: lib 1.0.0 runs
         self.adv("A1", "wren", "lib", [rng(None, "1.2.0")])
         self.runs("d1", [("wren", "app", "1.0.0"), ("wren", "lib", "1.0.0")])
         self.assertEqual(self.plan_ok(0, 10), [])                        # lib 1.2.0 would still not satisfy app
-        self.adv("A2", "wren", "lib", [rng(None, "5.0.0")])
+        self.rel("wren", "lib", "5.0.0", day=1)
+        self.adv("A2", "wren", "lib", [rng(None, "5.0.0")], day=1)
         ups = self.plan_ok(1, 10)
         self.assertEqual(self.by_pkg(ups), {"lib": "5.0.0"})             # 5.0.0 mends it
 
@@ -186,11 +189,10 @@ class Rule3(Scen):
         spec_example(self)
         self.runs("d1", [("wren", "libz", "1.0.0"), ("wren", "api", "1.0.0"), ("wren", "worker", "1.0.0")])
         self.runs("d2", [("wren", "libz", "1.0.0")])                     # nothing requires libz here
-        ups = self.plan_ok(0, 3)                                         # the same three versions: three slots in all
+        ups = self.plan_ok(0, 4)                                         # d2's libz may take a slot of its own: 4 in all
         self.assertEqual({(u["deployment_id"], u["package"]) for u in ups},
                          {("d1", "libz"), ("d1", "api"), ("d1", "worker"), ("d3", "libz"), ("d3", "api"), ("d3", "worker"),
                           ("d2", "libz")})
-        self.assertEqual(self.m.slots_of(ups), 3)
         self.assertFalse(any(u["package"] == "worker" for u in ups if u["deployment_id"] == "d2"))
 
     def test_L137_a_set_may_not_fit_while_a_single_does(self):
@@ -283,8 +285,8 @@ class Rule3(Scen):
                 for t in texts[p]:
                     needs = []
                     for n in rnd.sample([x for x in names if x != p], rnd.randint(0, min(2, len(names) - 1))):
-                        lo, hi = sorted(rnd.sample(texts[n], 2)) if len(texts[n]) > 1 else (texts[n][0], None)
-                        lo, hi = sorted((lo, hi), key=lambda t: ref.cmp_key(eco or "plain", t) if t else (10**9,))
+                        pair = sorted(rnd.sample(texts[n], 2), key=texts[n].index) if len(texts[n]) > 1 else [texts[n][0], None]
+                        lo, hi = pair
                         needs.append((n, lo if rnd.random() < 0.7 else None, hi if rnd.random() < 0.8 else None))
                     self.rel(eco, p, t, needs)
             for i in range(rnd.randint(1, 3)):

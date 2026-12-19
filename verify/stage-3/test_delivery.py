@@ -90,14 +90,16 @@ class Delivery(T):
         self.assertTrue(m, "RUN.md has no sh block")
         lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
         self.assertTrue(any(ln.startswith("docker build") for ln in lines) and any(ln.startswith("docker run") for ln in lines), lines)
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        def free_port():
+            sock = socket.socket()
+            sock.bind(("127.0.0.1", 0))
+            port_ = sock.getsockname()[1]
+            sock.close()
+            return port_
         tag, name = "exposure-verify3-runmd", "exposure-verify3-runmd"
-        docker("rm", "-f", name)
-        try:
-            script = []
+
+        def script_for(port):
+            out = []
             for ln in lines:
                 if ln.startswith("docker run"):
                     ln = re.sub(r"-p \d+:\d+", f"-p {port}:{port}", ln)
@@ -108,9 +110,17 @@ class Delivery(T):
                 if ln.startswith("docker build"):
                     ln = re.sub(r"-t \S+", f"-t {tag}", ln)
                 ln = re.sub(r"(\s)exposure\s*$", rf"\1{tag}", ln)
-                script.append(ln)
-            p = subprocess.run("set -e\n" + "\n".join(script), shell=True, executable="/bin/bash", cwd=root,
-                               capture_output=True, text=True, timeout=900)
+                out.append(ln)
+            return out
+        try:
+            for attempt in range(6):
+                port = free_port()
+                docker("rm", "-f", name)
+                script = script_for(port)
+                p = subprocess.run("set -e\n" + "\n".join(script), shell=True, executable="/bin/bash", cwd=root,
+                                   capture_output=True, text=True, timeout=900)
+                if p.returncode == 0 or "address already in use" not in p.stderr:
+                    break
             self.assertEqual(p.returncode, 0, f"{script!r} -> {p.stderr[-800:]}")
             deadline = time.monotonic() + 60
             st = None
@@ -125,9 +135,10 @@ class Delivery(T):
             self.assertEqual(st, 200, docker("logs", name).stdout + docker("logs", name).stderr)
             with target(f"http://127.0.0.1:{port}"):
                 ok(reset(), 204)
+                want = [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}]
                 r = ok(post("/releases", FEED, {"ecosystem": "wren", "package": "app", "version": "2.1.0", "day": 3,
-                                                "requires": [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}]}), 201)
-                self.assertEqual(r.full["release"]["requires"], [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}])
+                                                "requires": want}), 201)
+                self.assertEqual(r.full["release"]["requires"], want)
                 self.s(get("/dashboard"), 200)
                 self.s(get("/exposures?as_of=0", OPS), 200)
         finally:
