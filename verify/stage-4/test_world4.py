@@ -77,7 +77,7 @@ class World4(T):
             self.assertLess(row["slowest"], 1.0, profile)
 
     @unittest.skipIf(FAST, "--fast")
-    def test_L187_loss_against_the_start_policy_every_profile(self):
+    def test_L152_L187_loss_against_the_start_policy_every_profile(self):
         """[verifier threshold] needs EXPOSURE_BASELINE_URL (service with PLAN_POLICY=start). On each profile the
         service's quarter loss is below the baseline's in total and on a clear majority of seeds."""
         if not BASELINE:
@@ -101,7 +101,7 @@ class World4(T):
             self.assertGreater(wins, len(rows) // 2, (profile, rows))
 
     @unittest.skipUnless(FAST, "the full L187 test covers this")
-    def test_L187_fast_one_normal_size_quarter_per_profile_against_the_baseline(self):
+    def test_L152_L187_fast_one_normal_size_quarter_per_profile_against_the_baseline(self):
         """--fast: one normal-size, audited quarter per profile against the start-policy baseline (lead's decision)."""
         if not BASELINE:
             self.skipTest("EXPOSURE_BASELINE_URL not set")

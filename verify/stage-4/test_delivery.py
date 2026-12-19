@@ -29,19 +29,19 @@ class Delivery(T):
         """The command in RUN.md builds and starts: the runner has built the image from stage-4 and it answered /health."""
         self.s(get("/health"), 200)
 
-    def test_L190_dockerfile_run_md_and_source_present(self):
+    def test_L127_L153_L190_dockerfile_run_md_and_source_present(self):
         run = (CTX / "RUN.md").read_text(encoding="utf-8")
         self.assertRegex(run, r"(?i)dashboard", "RUN.md says how to open the dashboard")
         self.assertRegex(run, r"/dashboard", "RUN.md names the /dashboard path")
         self.assertTrue(any(p.suffix in (".py", ".js", ".go", ".rs", ".java", ".ts", ".rb") for p in CTX.rglob("*") if p.is_file()),
                         "source is in stage-4/")
 
-    def test_L190_no_git_directory_inside(self):
+    def test_L127_L153_L190_no_git_directory_inside(self):
         found = [str(p) for p in CTX.rglob(".git*") if p.name in (".git",)]
         self.assertEqual(found, [], "stage-4/ must not contain a .git")
         self.assertFalse((CTX / ".git").exists())
 
-    def test_L190_builds_from_a_clean_clone(self):
+    def test_L127_L153_L190_builds_from_a_clean_clone(self):
         """git archive of the committed stage-4/ (no untracked or ignored files) builds and answers /health."""
         import tempfile
         tmp = tempfile.mkdtemp(prefix="exposure-clean-")
@@ -72,7 +72,7 @@ class Delivery(T):
             docker("rm", "-f", name)
             docker("rmi", "-f", tag)
 
-    def test_L190_run_md_commands_run_literally_from_a_fresh_clone(self):
+    def test_L127_L153_L190_run_md_commands_run_literally_from_a_fresh_clone(self):
         """The commands in RUN.md's first sh block, run in order from the root of a fresh clone of the repository (only
         the image tag, the container name and the port are swapped so they cannot clash), start this stage's own
         service: /health answers and a release with `requires` is accepted and shown back."""
