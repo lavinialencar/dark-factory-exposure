@@ -1,0 +1,7 @@
+mean standard                          0.00                       58.40                       56.50                       57.78
+mean shared                            0.00                       71.97                       60.17                       70.73
+mean staggered                         0.00                       72.33                       61.93                       71.90
+/Users/lavinialencar/Developer/dark-factory/kit/.venv/bin/python run3.py  0-5  2406.28s user 70.05s system 223% cpu 18:27.55 total
+tail -3  0.00s user 0.01s system 0% cpu 18:27.54 total
+
+[exited with code 0]
