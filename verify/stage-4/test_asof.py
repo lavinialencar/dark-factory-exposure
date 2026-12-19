@@ -144,7 +144,8 @@ class Validation(Played):
     def test_L140_unknown_parameters_are_still_refused_with_as_of(self):
         ok(releasee("wren", "libz", "1.0.0", 5), 201)
         self.s(get("/exposures?as_of=2&x=1", OPS), 422, "validation_failed")
-        self.s(get("/exposures?as_of=2&known=2", OPS), 422, "validation_failed")
+        self.s(get("/exposures?as_of=2&known=x", OPS), 422, "validation_failed")
+        self.s(get("/deployments/d1?as_of=2&known=2", OPS), 422, "validation_failed")     # known: /exposures and /summary only (L173)
 
     def test_L144_deployment_as_of_validation_and_ids(self):
         ok(releasee("wren", "libz", "1.0.0", 5), 201)
@@ -393,10 +394,10 @@ class Semantics(Played):
         self.rel("wren", "libz", "1.0.0", day=3)
         self.adv("A1", "wren", "libz", [rng(None, None)], 80, day=3)
         self.scan_("d1", [("wren", "libz", "1.0.0")], 3)
-        self.s(scane("d1", [], 1), 409, "stale_time")
-        self.s(scane("d1", [("wren", "libz", "9.9.9")], 5), 409, "unknown_release")
+        self.rel("wren", "tick20", "1.0.0", day=20)
+        self.s(scane("d1", [], 5), 409, "stale_time")                      # 15 below the highest day
+        self.s(scane("d1", [("wren", "libz", "9.9.9")], 6), 409, "unknown_release")
         self.s(post("/deployments/d1/changes", OPS, {"day": 1, "criticality": 1}), 409, "stale_time")
-        self.rel("wren", "tick", "1.0.0", day=5)
         self.assertEqual(len(as_of(3)), 1)
         self.assertEqual(len(as_of(4)), 1)
         self.assertEqual(deployment_at("d1", 5).full["deployment"]["criticality"], 3)

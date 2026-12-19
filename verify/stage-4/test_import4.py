@@ -120,7 +120,7 @@ class FromStage3(Floors, T):
             for path, tok, body, k in reqs:
                 r = call("POST", path, tok, body, key=k)
                 keyed.append((path, tok, body, k, r.status, r.text))
-            doc = call("GET", "/_test/export", key=NOKEY).raw
+            doc = call("GET", "/_test/export", key=NOKEY).full
             h = highest_day()
             snap = self.every_read(h)
         stop_s3()
@@ -135,7 +135,7 @@ class FromStage3(Floors, T):
 
     def import_it(self, doc):
         ok(reset(fleet(feed_token="other")), 204)
-        self.s(call("POST", "/_test/import", None, raw=doc, key=NOKEY), 204)
+        self.s(call("POST", "/_test/import", None, doc, key=NOKEY), 204)
 
     def test_L182_stage3_export_is_accepted_and_history_reads_the_same(self):
         for seed in (1820, 1821):
@@ -206,7 +206,7 @@ class FromStage3(Floors, T):
         doc, keyed, snap, h = self.make_export()
         self.import_it(doc)
         before = self.every_read(h)
-        parsed = json.loads(doc)
+        parsed = doc
         leaves = list(t1.leaves(parsed))
         rnd = random.Random(1850)
         for _ in range(25):
@@ -261,10 +261,10 @@ class FromOlder(Floors, T):
         with target(u1.S1_URL):
             ok(reset(), 204)
             t1.build()
-            doc = call("GET", "/_test/export", key=NOKEY).raw
+            doc = call("GET", "/_test/export", key=NOKEY).full
         u1.stop_s1()
         ok(reset(), 204)
-        self.s(call("POST", "/_test/import", None, raw=doc, key=NOKEY), 204)
+        self.s(call("POST", "/_test/import", None, doc, key=NOKEY), 204)
         return highest_day()
 
     def _s2(self):
@@ -272,10 +272,10 @@ class FromOlder(Floors, T):
         with target(i3.S2_URL):
             ok(reset(), 204)
             u1.RoundTrip.build2(None)
-            doc = call("GET", "/_test/export", key=NOKEY).raw
+            doc = call("GET", "/_test/export", key=NOKEY).full
         i3.stop_s2()
         ok(reset(), 204)
-        self.s(call("POST", "/_test/import", None, raw=doc, key=NOKEY), 204)
+        self.s(call("POST", "/_test/import", None, doc, key=NOKEY), 204)
         return highest_day()
 
 
@@ -302,12 +302,12 @@ class RoundTrip4(Played4):
         random_history4(random.Random(seed), self, days=14, steps=steps)
 
     def export(self):
-        return call("GET", "/_test/export", key=NOKEY).raw
+        return call("GET", "/_test/export", key=NOKEY).full
 
     def import_(self, doc):
         ok(reset(fleet(feed_token="other")), 204)
         ok(release("zz", "1.0.0", 3, token="other"), 201)
-        self.s(call("POST", "/_test/import", None, raw=doc, key=NOKEY), 204)
+        self.s(call("POST", "/_test/import", None, doc, key=NOKEY), 204)
 
     def test_L185_known_and_as_of_reads_are_identical_after_import(self):
         for seed in (1850, 1851, 1852, 1853):
@@ -322,7 +322,7 @@ class RoundTrip4(Played4):
         self.history(1854)
         doc = self.export()
         self.import_(doc)
-        self.assertEqual(json.loads(self.export()), json.loads(doc))
+        self.assertEqual(self.export(), doc)
 
     def scenario(self):
         self.rel(None, "libz", "1.0.0", day=1)
@@ -364,7 +364,7 @@ class RoundTrip4(Played4):
         self.scan_("d1", [(None, "libz", "1.0.0")], 2)
         self.scan_("d2", [(None, "libz", "1.0.0")], 10)           # accepted 4th: day 10
         self.scan_("d3", [(None, "libz", "1.0.0")], 4)            # late, accepted after day 10
-        self.accept_("d3", "A1", 30, 5)                           # late, accepted after day 10
+        self.accept_("d1", "A1", 30, 10)                          # accepted after the scans above
         before = self.every_read()
         self.import_(self.export())
         self.assertEqual(self.every_read(), before)
@@ -375,7 +375,7 @@ class RoundTrip4(Played4):
         self.scenario()
         sent = []
         for path, tok, body in (("/advisories/A1/amendments", FEED, {"day": 21, "severity": 20}),
-                                ("/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 40, "day": 21}),
+                                ("/acceptances", OPS, {"deployment_id": "d2", "advisory_id": "A1", "until": 40, "day": 21}),
                                 ("/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "NOPE", "until": 40, "day": 21}),
                                 ("/advisories/A1/withdrawal", FEED, {"day": 22}),
                                 ("/advisories/A1/withdrawal", FEED, {"day": 23}),
@@ -399,7 +399,7 @@ class RoundTrip4(Played4):
         self.assertEqual(self.every_read(), before)
         doc = self.export()
         ok(reset(), 204)
-        ok(call("POST", "/_test/import", None, raw=doc, key=NOKEY), 204)
+        ok(call("POST", "/_test/import", None, doc, key=NOKEY), 204)
         kill_and_start()
         self.assertEqual(self.every_read(), before)
 
@@ -427,7 +427,7 @@ class RoundTrip4(Played4):
         self.history(1858)
         doc = self.export()
         before = self.every_read()
-        parsed = json.loads(doc)
+        parsed = doc
         rnd = random.Random(1858)
         leaves = list(t1.leaves(parsed))
         for _ in range(40):
@@ -443,6 +443,6 @@ class RoundTrip4(Played4):
             else:
                 node.pop()
             self.s(call("POST", "/_test/import", None, d, key=NOKEY), 422, "validation_failed")
-        for raw in (b"{}", b"[]", b"null", b"{", b'{"format": 4}', b'"x"', b"1", doc[: len(doc) // 2]):
+        for raw in (b"{}", b"[]", b"null", b"{", b'{"format": 4}', b'"x"', b"1", json.dumps(doc).encode()[: len(json.dumps(doc)) // 2]):
             self.s(call("POST", "/_test/import", None, raw=raw, key=NOKEY), 422)
         self.assertEqual(self.every_read(), before)

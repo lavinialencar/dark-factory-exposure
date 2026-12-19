@@ -76,7 +76,7 @@ class Replay:
             run_text = next(v for (ee, pp, v) in scanned[dep] if (ee, pp) == (e, p))
             rows.append({"deployment_id": dep, "advisory_id": a, "ecosystem": e, "package": p, "version": run_text,
                          "via": via[dep][(e, p)], "opened_day": o["opened_day"], "fix_by": o["fix_by"],
-                         "exploited": ex is not None and ex <= d, "overdue": d > o["fix_by"]})
+                         "exploited": ex is not None and ex <= d, "overdue": d > o["fix_by"], "accepted_until": None})
         risk = 0
         for r in rows:
             risk += crit[r["deployment_id"]] * adv[r["advisory_id"]]["sev"] * (10 if r["exploited"] else 1) * (5 if r["overdue"] else 1)

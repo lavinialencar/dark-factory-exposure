@@ -162,13 +162,13 @@ class Days(T):
     def test_L16_stale_time_on_every_endpoint(self):
         ok(release("libz", "1.0.0", 0), 201)
         ok(advisory("A1", "libz", [rng(None, None)], day=0), 201)
-        ok(release("libz", "1.1.0", 10), 201)
+        ok(release("libz", "1.1.0", 20), 201)
         stale = [
             post("/releases", FEED, {"package": "libz", "version": "1.5.0", "day": 9}),
             post("/advisories", FEED, {"advisory_id": "B", "package": "libz", "ranges": [rng(None, None)],
                                        "severity": 1, "likelihood": 1, "day": 9}),
             post("/advisories/A1/exploited", FEED, {"day": 9}),
-            post("/deployments/d1/scans", SCAN, {"day": 9, "packages": []}),
+            post("/deployments/d1/scans", SCAN, {"day": 5, "packages": []}),         # stage 4: 15 below the highest day
             post("/deployments/d1/changes", OPS, {"day": 9, "criticality": 2}),
             post("/tokens", OPS, {"team_id": "t1", "token": "nt", "day": 9}),
             post("/plans", OPS, {"day": 9, "slots": 1}),
@@ -176,14 +176,14 @@ class Days(T):
         for r in stale:
             self.s(r, 409, "stale_time")
         # none of them changed anything
-        self.s(release("libz", "1.5.0", 10), 201)
-        self.s(advisory("B", "libz", [rng(None, None)], day=10), 201)
+        self.s(release("libz", "1.5.0", 20), 201)
+        self.s(advisory("B", "libz", [rng(None, None)], day=20), 201)
         self.s(get("/advisories/A1", OPS), 200)
         self.assertIsNone(get("/advisories/A1", OPS).json["advisory"]["exploited_day"])
         self.assertIsNone(deployment("d1").json["deployment"]["last_scan_day"])
         self.assertEqual(deployment("d1").json["deployment"]["criticality"], 3)
-        self.s(post("/tokens", OPS, {"team_id": "t1", "token": "nt", "day": 10}), 200)
-        self.s(plan(10, 1), 201)
+        self.s(post("/tokens", OPS, {"team_id": "t1", "token": "nt", "day": 20}), 200)
+        self.s(plan(20, 1), 201)
 
     def test_L16_equal_day_accepted(self):
         self.s(release("libz", "1.0.0", 5), 201)
@@ -390,12 +390,13 @@ class Order(T):
     def test_L31_stale_time_before_state(self):
         ok(release("libz", "1.0.0", 5), 201)
         self.s(release("libz", "1.0.0", 1), 409, "stale_time")              # not already_released
-        self.s(scan("d1", pk(libz="9.9.9"), 1), 409, "stale_time")         # not unknown_release
         self.s(exploited("A-none-yet", 1), 404)                              # 404 path comes first
         ok(advisory("A1", "libz", [rng(None, None)], day=5), 201)
-        ok(exploited("A1", 5), 200)
+        ok(release("libz", "2.0.0", 30), 201)                              # stage 4: a scan may be 14 days late
+        self.s(scan("d1", pk(libz="9.9.9"), 5), 409, "stale_time")         # not unknown_release
+        ok(exploited("A1", 30), 200)
         self.s(exploited("A1", 2), 409, "stale_time")                        # not already_exploited
-        ok(plan(5, 1), 201)
+        ok(plan(30, 1), 201)
         self.s(plan(3, 1), 409, "stale_time")                                # not already_planned
         self.s(post("/tokens", OPS, {"team_id": "t1", "token": FEED, "day": 1}), 409, "stale_time")  # not token_taken
         self.s(post("/tokens", OPS, {"team_id": "nope", "token": "zzz", "day": 1}), 409, "stale_time")  # not 404

@@ -171,7 +171,7 @@ class Policy4(Scen4):
         want0, got0, _ = self.expect(0, 3)
         self.assertTrue(got0)
         self.accept_("d1", "A1", 5, 0)
-        want, got, _ = self.expect(0, 3)
+        want, got, _ = self.expect(1, 3)
         self.assertEqual(got, want)
         self.assertNotIn(("d1", "libz"), [(u["deployment_id"], u["package"]) for u in got])
         self.assertNotEqual(got, got0)

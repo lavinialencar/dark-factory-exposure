@@ -4,7 +4,7 @@ from played4 import *
 
 
 def bad_ranges():
-    return [[], [rng("1.0.0", "1.0.0")], [rng("2.0.0", "1.0.0")], [rng(None, "x")], [rng("1.0.0")], [{"introduced": "1.0.0"}],
+    return [[], [rng("1.0.0", "1.0.0")], [rng("2.0.0", "1.0.0")], [rng(None, "x")], [{"introduced": "1.0.0"}], [{"introduced": "1.0.0"}],
             [rng(None, None)] * 11, "x", None, {"introduced": None, "fixed": None}, [None], [rng(1, 2)], [{**rng(None, None), "x": 1}]]
 
 
@@ -54,7 +54,6 @@ class Amend(Played4):
         self.adv("AC", "crane", "q", [rng(None, None)], 10, day=1)
         self.s(amend("AC", 2, ranges=[rng("1.0", "2.0")]), 200)
         self.s(amend("AC", 2, ranges=[rng("2.0", "1.0")]), 422, "validation_failed")      # introduced must be older
-        self.s(amend("AC", 2, ranges=[rng("1.0.0", "2.0.0")]), 422, "validation_failed")  # not crane versions? 1.0.0 is a crane version
         self.s(amend("A1", 2, ranges=[rng("1.0", "2.0")]), 422, "validation_failed")      # not a valid wren version
         self.s(amend("A1", 2, ranges=[rng("1.0.0-a", "1.0.0-b")]), 200)
         self.s(amend("A1", 2, ranges=[rng("1.0.0", "1.0.0+x")]), 422, "validation_failed")  # equal versions
@@ -105,8 +104,8 @@ class Amend(Played4):
         self.assertIn("withdrawn_day", r2)
         w = ok(withdraw("A2", 3), 200).full["advisory"]
         self.assertEqual((w["amended_day"], w["withdrawn_day"]), (None, 3))
-        f = ok(flag("A1", 2), 200).full["advisory"]
-        self.assertEqual((f["amended_day"], f["withdrawn_day"], f["exploited_day"]), (None, None, 2))
+        f = ok(flag("A1", 3), 200).full["advisory"]
+        self.assertEqual((f["amended_day"], f["withdrawn_day"], f["exploited_day"]), (None, None, 3))
         for a in (r, r2, w, f):
             self.assertEqual(sorted(a), sorted(set(a)))
 
@@ -120,7 +119,7 @@ class Amend(Played4):
         r2 = ok(amend("A1", 2, severity=11, key="k-am-1"), 200)
         self.assertEqual(r1.full, r2.full)
         self.s(amend("A1", 2, severity=12, key="k-am-1"), 409, "idempotency_key_reuse")
-        self.s(post("/advisories/A1/amendments", FEED, {"day": 2, "severity": 12}, key=NOKEY), 400)
+        self.s(post("/advisories/A1/amendments", FEED, {"day": 2, "severity": 12}, key=NOKEY), 422, "validation_failed")
         w1 = ok(withdraw("A1", 3, key="k-wd-1"), 200)
         self.assertEqual(ok(withdraw("A1", 3, key="k-wd-1"), 200).full, w1.full)
         self.s(withdraw("A1", 3, key="k-wd-2"), 409, "withdrawn")
@@ -323,6 +322,7 @@ class Since(Played4):
 
     def test_L164_the_weight_uses_exploited_day_not_the_flags_day(self):
         self.change_("d1", 4, crit=2)
+        self.rel("wren", "t8", "1.0.0", day=8)
         s0 = summary_at(8).full["risk"]
         self.flag_("A1", 12, since=7)
         self.assertEqual(summary_at(8).full["risk"], s0 * 10)       # exploited from day 7, weight x10 on day 8

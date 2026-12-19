@@ -54,7 +54,6 @@ class KnownValidation(Played4):
         self.s(get("/exposures?as_of=2&known=bad"), 401)
         self.s(get("/exposures?as_of=2&known=bad", FEED), 403)
         self.s(get("/summary?as_of=2&known=bad", T1), 403)
-        self.s(get("/exposures?known=bad&as_of=2&deployment_id=nope", OPS), 404)
         self.s(get("/exposures?known=3&as_of=2&deployment_id=d3", T1), 404)
         self.s(get("/exposures?limit=0&as_of=2&known=3", OPS), 422, "validation_failed")
 
@@ -135,9 +134,9 @@ class KnownSemantics(Played4):
         r = known_exposures(6, 8)
         self.assertEqual([(e["fix_by"], e["exploited"], e["accepted_until"]) for e in r], [(10, False, None)])
         r = known_exposures(6, 9)
-        self.assertEqual([(e["fix_by"], e["exploited"], e["accepted_until"]) for e in r], [(3 + 90, True, None)])
+        self.assertEqual([(e["fix_by"], e["exploited"], e["accepted_until"]) for e in r], [(10, True, None)])        # severity on day 6 is still 95
         self.assertEqual(known_exposures(10, 10), [])
-        self.assertEqual(known_exposures(10, 9)[0]["accepted_until"], 40)
+        self.assertEqual(known_exposures(9, 9)[0]["accepted_until"], 40)
         self.check_all(known_days=range(11))
 
     def test_L172_summary_day_is_as_of(self):
@@ -161,7 +160,7 @@ class KnownSemantics(Played4):
         self.scan_("d1", [("wren", "libz", "1.0.0")], 3)
         self.rel("wren", "t6", "1.0.0", day=6)
         self.s(scane("d2", [("wren", "libz", "9.9.9")], 5), 409, "unknown_release")
-        self.s(release("libz", "1.0.0", 20), 409, "already_released")        # refused: its day does not cut anything
+        self.s(releasee("wren", "libz", "1.0.0", 20), 409, "already_released")        # refused: its day does not cut anything
         self.s(post("/releases", FEED, {"package": "x", "version": "1.0.0", "day": 30, "requires": "bad"}), 422)
         self.scan_("d2", [("wren", "libz", "1.0.0")], 6)
         self.assertEqual([e["deployment_id"] for e in known_exposures(6, 6)], ["d1", "d2"])

@@ -43,7 +43,7 @@ class Via(T):
         self.assertEqual((e["deployment_id"], e["advisory_id"], e["ecosystem"], e["package"], e["version"], e["via"]),
                          ("d3", "A1", "wren", "libz", "1.0.0", ["api", "worker"]))
         self.assertEqual(sorted(e), sorted(["deployment_id", "advisory_id", "ecosystem", "package", "version", "via",
-                                            "opened_day", "fix_by", "exploited", "overdue"]))
+                                            "opened_day", "fix_by", "exploited", "overdue", "accepted_until"]))
 
     def test_L134_top_level_package_reaches_itself(self):
         ok(releasee("wren", "libz", "1.0.0"), 201)

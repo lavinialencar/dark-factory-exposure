@@ -137,6 +137,7 @@ class Rule4Accepted(Scen4):
             for d in deps:
                 self.runs(d["deployment_id"], [(eco, p, rnd.choice(texts[p])) for p in names if rnd.random() < 0.85])
             day = 0
+            planned = set()
             for step in range(8):
                 day += rnd.choice((0, 1))
                 kind = rnd.choice(("accept", "accept", "amend", "withdraw", "plan", "plan"))
@@ -158,6 +159,9 @@ class Rule4Accepted(Scen4):
                         self.withdraw_(a, day)
                 else:
                     slots = rnd.choice((0, 1, 2, 3, 5, 20))
+                    while day in planned:
+                        day += 1
+                    planned.add(day)
                     ups = self.plan_ok(day, slots)
                     self.m.carry_out(ups)
                     for dd in {u["deployment_id"] for u in ups}:

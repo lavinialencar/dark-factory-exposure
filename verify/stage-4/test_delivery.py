@@ -140,8 +140,8 @@ class Delivery(T):
                                                 "requires": want}), 201)
                 self.assertEqual(r.full["release"]["requires"], want)
                 for v in ("1.0.0", "1.1.0"):
-                    ok(release("libz", v, 1), 201)
-                ok(advisory("A1", "libz", [rng(None, "1.1.0")], 60, 10, 2), 201)
+                    ok(release("libz", v, 3), 201)
+                ok(advisory("A1", "libz", [rng(None, "1.1.0")], 60, 10, 3), 201)
                 ok(scane("d1", [(None, "libz", "1.0.0")], 5), 200)
                 ok(scane("d2", [(None, "libz", "1.0.0")], 3), 200)         # a late scan: stage 4
                 a = ok(amend("A1", 6, severity=70), 200)

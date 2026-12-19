@@ -29,7 +29,7 @@ class Late(Played4):
         self.s(scane("d1", [], 26), 200)
         self.s(scane("d1", [], 25), 409, "stale_time")
         self.top(41)
-        self.s(scane("d1", [], 26), 200)
+        self.s(scane("d1", [], 26), 409, "stale_time")
         self.s(scane("d1", [], 27), 200)
         self.top(60)
         self.s(scane("d2", [], 46), 200)
@@ -57,10 +57,10 @@ class Late(Played4):
         self.s(get("/summary?as_of=21", OPS), 422, "validation_failed")
         self.scan_("d2", [("wren", "libz", "1.0.0")], 20)
         self.s(get("/summary?as_of=21", OPS), 422, "validation_failed")
-        self.s(scane("d3", [], 6), 409, "stale_time")
-        self.s(scane("d3", [], 7), 409, "stale_time")
-        self.s(scane("d3", [], 8), 409, "stale_time")
-        self.s(scane("d3", [], 6, key="k-x"), 409, "stale_time")
+        self.s(scane("d3", [], 5), 409, "stale_time")
+        self.s(scane("d3", [], 5, key="k-x"), 409, "stale_time")
+        self.s(scane("d3", [], 6), 200)                         # exactly 14 below the highest day: allowed
+        self.s(get("/summary?as_of=21", OPS), 422, "validation_failed")
 
     def test_L168_the_new_14_day_window_validation_order(self):
         self.top(30)
