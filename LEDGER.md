@@ -230,6 +230,67 @@ strictest reading where the spec is silent; the reason follows the line.
 
 **Stage 3 final: stage-3/ last changed in b79dde2.** Verifier --fast 153/153 covered, 149 passing, 0 failing; the 4 fast-skipped lines closed separately (L146 by test_perf + test_perf180 at 180 days full volume, slowest as_of 0.208 s at 50 in flight; L74/L86/L126 loss/baseline lines by optimizer's and builder's sweeps). Gate: 3/3 planted faults caught (L133, L141, L137); isolated harness s3-gate-final (revision 2a367fb, stage-3 identical to b79dde2) passed stages 1–3, load 2.6–3.0. world_3 quarter_score seeds 0–5 over HTTP with audit: standard 65.00, shared 75.90, staggered 77.62. stage-3/ is frozen from here on.
 
+## Stage 4 (spec/stage-4.md) — L1–L153 still apply, with the changes below
+
+### Amendments and withdrawals
+- L154 [B] POST /advisories/{id}/amendments (feed) {day, ranges?, severity?} + Idempotency-Key → 200 {"advisory": {...}}. At least one of ranges/severity, each validated as in §7 (ranges 1–10, in the advisory's ecosystem: L21, L22, L94; severity int 0–100); neither, or any other field (likelihood, package, ecosystem, advisory_id) → 422. Unknown id → 404 (path step).
+- L155 [B] From the amendment's moment the advisory has the new values; a field the amendment does not carry keeps its current value; the last amendment up to a moment wins.
+- L156 [B] POST /advisories/{id}/withdrawal (feed) {day} + Idempotency-Key → 200 {"advisory": {...}}; any other field → 422. From its moment the advisory exposes nothing: every exposure to it closes that day.
+- L157 [B] Amending, withdrawing or flagging (POST …/exploited) a withdrawn advisory → 409 withdrawn (state step).
+- L158 [B] The advisory record (POST /advisories 201, amendment/withdrawal/flag 200, GET /advisories/{id}) shows current ranges and severity and always carries `amended_day` (day of last amendment or null) and `withdrawn_day` (or null).
+- L159 [B] Amendments, withdrawals and acceptances are keyed requests (§12, L75–L81) and follow the day rules (L15–L17, L16 stale_time).
+- L160 [B] An amendment of ranges re-evaluates rule 2 at its moment: deployments now inside open an exposure (opened_day = that day), deployments now outside close theirs, a version still inside keeps its exposure (L59). A severity-only amendment opens or closes nothing.
+
+### Severity and fix_by
+- L161 [B] Rule 5 replaces L7 for severity: fix_by = opened_day + §9 days for the advisory's severity **on the day read** (highest accepted day; or as_of, as known at `known` when given). fix_by, overdue (L62), summary risk and plan weights follow it. Criticality changes still never move fix_by (L56).
+
+### Exploits found late
+- L162 [B] An exploit flag may carry `since`: integer 0..the flag's day (bool, float, string, negative, > day → 422, body step). since < published_day → 409 before_publication (state step). exploited_day = since, else the flag's day.
+- L163 [B] **[choice]** State-step order for a flag: withdrawn → already_exploited → before_publication. Reason: a withdrawn advisory takes no feed change at all; already_exploited is the stage-1 check; before_publication only judges a flag that could otherwise be taken.
+- L164 [B] A late `since` rewrites the past: reads with as_of ≥ since show exploited true (with `known`, only once the flag was accepted by then); weights use exploited_day ≤ d (L72).
+
+### Exposures over time
+- L165 [B] Moment = (day, accept order). A deployment runs, at a moment, what its last scan up to that moment reported; an advisory has the ranges/severity of its last amendment up to that moment or those it was published with; it covers nothing before publication or from its withdrawal on.
+- L166 [B] An exposure runs from the moment rule 2 starts to hold until the moment it stops; opened_day = day of its first moment; open = holds now. Holding again later is a new exposure (L58). A day's state is its state at the end of that day.
+- L167 [B] Reading the past (as_of, L140–L146) shows each day as known now, including what late scans and late flags received afterwards say about it (version, via, opened_day, fix_by, exploited, overdue, accepted_until).
+
+### Late scans
+- L168 [B] A scan's day may be up to 14 below the highest accepted day; lower → 409 stale_time. Every other request keeps L16. A late scan does not lower or raise the highest accepted day beyond L17.
+- L169 [B] A scan with a lower day than another scan of the same deployment changes what it runs only until that later scan (by moment). GET /deployments/{id} packages = last scan by moment; last_scan_day = highest scan day. Exposures are recomputed from the late scan's moment on (they may open and close on past days).
+- L170 [B] **[choice]** A late scan reporting a version whose same-version release has a day later than the scan's day → 409 unknown_release. Reason: nothing can run a release before it exists; strictest reading of L53.
+
+### Reading what was known
+- L171 [B] GET /exposures and GET /summary accept `known` together with `as_of`: digits-only integer, as_of ≤ known ≤ highest accepted day; any other value, or known without as_of → 422 validation_failed, checked after as_of.
+- L172 [B] With known: day as_of as the service knew it at the end of day known = as if the only requests made were those accepted (200/201) before the first accepted request with a day > known. Late scans, amendments, flags and acceptances accepted after that point are invisible. Summary day = as_of.
+- L173 [B] **[choice]** `known` on any other endpoint (incl. GET /deployments/{id}) → 422 as an unknown parameter (L66). Reason: the spec names only /exposures and /summary.
+- L174 [B] as_of+known reads stay ≤ 1 s at full volume over 180 days, incl. 50 in flight.
+
+### Accepted risk
+- L175 [B] POST /acceptances (team for own deployments, ops; feed/scanner → 403) {deployment_id, advisory_id, until, day} + Idempotency-Key → 201 {"acceptance": {deployment_id, advisory_id, from (= day), until}}. Ids per L24; until integer (not bool) ≥ day; else or other fields → 422.
+- L176 [B] Unknown deployment, or another team's to a team → 404 not_found (body id: state step after stale_time, as L111); then no open exposure of that deployment to that advisory now (incl. unknown advisory) → 409 not_exposed.
+- L177 [B] An exposure is accepted on day d when an acceptance of its (deployment, advisory) pair has from ≤ d ≤ until. Acceptances belong to the pair, so they also cover a later exposure of the same pair.
+- L178 [B] Every exposure record (current, as_of, known, team views) carries accepted_until = highest until among acceptances covering the day read, else null.
+- L179 [B] On an accepted day an exposure is not overdue and weighs 0 (summary risk, loss); it still counts in open_exposures and exploited_open.
+- L180 [B] Rule 4 does not count an exposure accepted on the plan's day (a plan may still close it).
+
+### Upgrades that fail
+- L181 [B/O] A plan's upgrade may not be carried out: the deployment runs what its last scan says (L1, L70); the exposure stays open and later plans may upgrade it again.
+
+### Upgrades (state transfer)
+- L182 [B] POST /_test/import also accepts a stage-3 export (frozen stage-3 at b79dde2): never amended/withdrawn (amended_day/withdrawn_day null), no acceptances, the quarter continues; responses completed before the export repeat exactly as stored (stage-3 shape).
+- L183 [B] After a stage-3 import: a scan dated before the document's highest day → 409 stale_time; known below that day → 422 (as_of reads of the imported history stay allowed).
+- L184 [B] **[choice]** After a stage-1 or stage-2 import the same scan and known floors apply, besides the as_of floor (L148, L149). Reason: those documents carry no history to rewrite either.
+- L185 [B] Stage-4 export/import round trip is exact: amendments, withdrawals, late flags, late scans, acceptances, accept order (known reads identical), keys, import floors; foreign or edited documents → 422, no change; stage-1/2/3 documents still accepted.
+
+### Starting policy, loss, timing
+- L186 [O/B] PLAN_POLICY=start: the stage-3 policy (L151) with every open exposure accepted on the plan's day left off the list.
+- L187 [O] Loss (§11 with stage 4): each day's severity, accepted exposures 0, exploitation from when it truly began (a late flag counts from since). Service policy beats stage-4 start on world_4 quarters for every profile (standard, shared, staggered, interrupted), many seeds, audit clean incl. known reads, ≤ 1 s.
+- L188 [B] L13 holds with stage-4 traffic at full volume (late-scan recomputation, amendment re-evaluation, acceptances, known reads, plans).
+- L189 [B] **[choice, R2]** Each response is written in one send with TCP_NODELAY, so kept-alive calls take ≪ 40 ms. Reason: closes open risk R2.
+
+### Delivery
+- L190 [S] stage-4/ complete: own Dockerfile, RUN.md (run literally from a fresh clone starts the stage-4 service; opens the dashboard), source; no .git; dashboard still works (L116–L124; `-state` keeps L122's values, so an accepted exposure shows `open` unless exploited).
+
 ### Open risks recorded by lead
 - R1 stage-2/RUN.md line 9 says `cd stage-1` (copied from stage 1). The harness builds stage-2/Dockerfile directly, so checks are unaffected, but a person following RUN.md by hand builds the stage-1 service. Found by surface after stage 2 was frozen and stage-3.md opened; left unedited per the freeze rule. From stage 3 on, the delivery line passes only when RUN.md is run literally from a fresh clone and starts that stage's service.
 - R2 stage-3 responses on a kept-alive connection take ~40–50 ms each (headers and body written in separate sends; Nagle/delayed-ACK). Inside the 1 s limit and no spec rule broken; deferred to stage-4/ so stage 3 needn't be re-verified. Stages 1–3 carry it.
