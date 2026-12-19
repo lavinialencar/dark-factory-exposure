@@ -1,6 +1,6 @@
 """Play the judges' world_1 quarters against a local copy of the service, per plan policy.
 
-usage: kit/.venv/bin/python sim/world_run.py --service stage-1/service --policies start,default \
+usage: kit/.venv/bin/python sim/world_run.py [--stage=2] --service stage-1/service --policies start,default \
           --seeds 0-9 [--port 18100] [--profile-sizes default|largest]
 
 For each policy it starts `python3 main.py` (PLAN_POLICY=<policy>, fresh DATA_DIR), plays each
@@ -13,7 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 KIT = pathlib.Path(__file__).resolve().parents[3] / "kit" / "challenges" / "exposure" / "test"
 sys.path.insert(0, str(KIT))
-import world_1 as W  # noqa: E402
+import importlib  # noqa: E402
+W = importlib.import_module('world_%s' % next((a.split('=')[1] for a in sys.argv if a.startswith('--stage=')), '1'))
 import httpx  # noqa: E402
 
 
@@ -44,7 +45,7 @@ def play(url, seed, sizes):
     out = {"seed": seed}
     t0 = time.monotonic()
     try:
-        w = W.World(q, svc, 1)
+        w = W.World(q, svc, int(W.__name__.split('_')[1]))
         w.play()
         W.audit(w)
         out["loss"] = w.result.loss
@@ -75,6 +76,7 @@ def main():
     ap.add_argument("--port", type=int, default=18100)
     ap.add_argument("--sizes", default="default")
     ap.add_argument("--out")
+    ap.add_argument("--stage", default="1")
     a = ap.parse_args()
     lo, _, hi = a.seeds.partition("-")
     seeds = list(range(int(lo), int(hi or lo) + 1))
