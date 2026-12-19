@@ -36,7 +36,8 @@ def slot_of(did, pk, vk):
 COMPLETE_NODES = 20000     # per exposure, exhaustive search for rule 4
 MEND_NODES = 500           # per (deployment, package), shared breadth-first search for small valid sets
 MEND_SIZE = 4              # most upgrades in a set the default policy values
-MEND_NEWEST = 0            # 1: the default policy's set search tries newer versions first
+MEND_NEWEST = 1            # the default policy's set search tries newer versions first (0: oldest)
+MEND_TOTAL = 30000         # set-search nodes per plan in the default policy, over all pairs
 MEND_TRIES = 6             # set searches per (deployment, package) in the default policy
 
 
@@ -246,6 +247,7 @@ class Plan:
                     break
                 queue.append((root, {**chosen, p: vk}))
                 room -= 1
+        self.spent = nodes - budget
         return out
 
     def complete(self, order=None):
@@ -477,6 +479,8 @@ def plan_default(state, day, slots):
         return v
 
     # ---- options
+    run_sig, mend_cache = {}, {}
+    mend_left = [MEND_TOTAL]
     options = []   # (did, primary pk, {pk: vk}, slot set, value)
     for (did, pk), exps in sorted(pairs.items()):
         # Candidate versions by the value of the move alone (best first, newer on ties);
@@ -499,8 +503,19 @@ def plan_default(state, day, slots):
             elif len(mend) < MEND_TRIES:
                 mend.append(vk)
         if len(sets) < OPTIONS_PER_PAIR and mend:
-            sets.update(plan.fewest_sets(did, pk, mend, MEND_SIZE, MEND_NODES,
-                                         OPTIONS_PER_PAIR - len(sets)))
+            # Nothing is in the plan yet, so the search depends only on what the deployment
+            # runs: deployments running the same versions share the answer.
+            sig = run_sig.get(did)
+            if sig is None:
+                sig = run_sig[did] = frozenset(state.deployments[did].keys.items())
+            nodes = min(MEND_NODES, mend_left[0])
+            key = (pk, tuple(mend), OPTIONS_PER_PAIR - len(sets), nodes, sig)
+            got = mend_cache.get(key)
+            if got is None and nodes > 0:
+                got = mend_cache[key] = plan.fewest_sets(did, pk, mend, MEND_SIZE, nodes,
+                                                         OPTIONS_PER_PAIR - len(sets))
+                mend_left[0] -= plan.spent
+            sets.update(got or {})
         found = [(sum(net(did, p, v) for p, v in chosen.items()), vk, chosen)
                  for vk, chosen in sets.items()]
         found.sort(key=lambda t: (t[0], t[1]), reverse=True)
