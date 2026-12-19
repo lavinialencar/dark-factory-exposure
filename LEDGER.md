@@ -228,6 +228,8 @@ strictest reading where the spec is silent; the reason follows the line.
 ### Delivery
 - L153 [S] stage-3/ complete: own Dockerfile, RUN.md, source, dashboard still working (L116–L124, exposure rows unaffected by via); no .git; clean-clone build.
 
+**Stage 3 final: stage-3/ last changed in b79dde2.** Verifier --fast 153/153 covered, 149 passing, 0 failing; the 4 fast-skipped lines closed separately (L146 by test_perf + test_perf180 at 180 days full volume, slowest as_of 0.208 s at 50 in flight; L74/L86/L126 loss/baseline lines by optimizer's and builder's sweeps). Gate: 3/3 planted faults caught (L133, L141, L137); isolated harness s3-gate-final (revision 2a367fb, stage-3 identical to b79dde2) passed stages 1–3, load 2.6–3.0. world_3 quarter_score seeds 0–5 over HTTP with audit: standard 65.00, shared 75.90, staggered 77.62. stage-3/ is frozen from here on.
+
 ### Open risks recorded by lead
 - R1 stage-2/RUN.md line 9 says `cd stage-1` (copied from stage 1). The harness builds stage-2/Dockerfile directly, so checks are unaffected, but a person following RUN.md by hand builds the stage-1 service. Found by surface after stage 2 was frozen and stage-3.md opened; left unedited per the freeze rule. From stage 3 on, the delivery line passes only when RUN.md is run literally from a fresh clone and starts that stage's service.
 - R2 stage-3 responses on a kept-alive connection take ~40–50 ms each (headers and body written in separate sends; Nagle/delayed-ACK). Inside the 1 s limit and no spec rule broken; deferred to stage-4/ so stage 3 needn't be re-verified. Stages 1–3 carry it.
