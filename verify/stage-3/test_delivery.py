@@ -72,6 +72,69 @@ class Delivery(T):
             docker("rm", "-f", name)
             docker("rmi", "-f", tag)
 
+    def test_L153_run_md_commands_run_literally_from_a_fresh_clone(self):
+        """The commands in RUN.md's first sh block, run in order from the root of a fresh clone of the repository (only
+        the image tag, the container name and the port are swapped so they cannot clash), start this stage's own
+        service: /health answers and a release with `requires` is accepted and shown back."""
+        import re
+        import socket
+        import tempfile
+        tmp = tempfile.mkdtemp(prefix="exposure-runmd-")
+        clone = pathlib.Path(tmp) / "clone"
+        c = subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(ROOT.parent if (ROOT.parent / ".git").exists() else ROOT), str(clone)],
+                           capture_output=True, text=True)
+        self.assertEqual(c.returncode, 0, c.stderr)
+        root = clone if (clone / "stage-3").is_dir() else clone / ROOT.name
+        run_md = (root / "stage-3" / "RUN.md").read_text(encoding="utf-8")
+        m = re.search(r"```sh\n(.*?)```", run_md, re.S)
+        self.assertTrue(m, "RUN.md has no sh block")
+        lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        self.assertTrue(any(ln.startswith("docker build") for ln in lines) and any(ln.startswith("docker run") for ln in lines), lines)
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        tag, name = "exposure-verify3-runmd", "exposure-verify3-runmd"
+        docker("rm", "-f", name)
+        try:
+            script = []
+            for ln in lines:
+                if ln.startswith("docker run"):
+                    ln = re.sub(r"-p \d+:\d+", f"-p {port}:{port}", ln)
+                    ln = re.sub(r"PORT=\d+", f"PORT={port}", ln)
+                    ln = re.sub(r"\s--rm\b", "", ln)
+                    ln = ln.replace("docker run", f"docker run -d --name {name}", 1)
+                    ln = re.sub(r"-v [\w.-]+:", f"-v {name}-data:", ln)
+                if ln.startswith("docker build"):
+                    ln = re.sub(r"-t \S+", f"-t {tag}", ln)
+                ln = re.sub(r"(\s)exposure\s*$", rf"\1{tag}", ln)
+                script.append(ln)
+            p = subprocess.run("set -e\n" + "\n".join(script), shell=True, executable="/bin/bash", cwd=root,
+                               capture_output=True, text=True, timeout=900)
+            self.assertEqual(p.returncode, 0, f"{script!r} -> {p.stderr[-800:]}")
+            deadline = time.monotonic() + 60
+            st = None
+            while time.monotonic() < deadline:
+                try:
+                    cn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                    cn.request("GET", "/health")
+                    st = cn.getresponse().status
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            self.assertEqual(st, 200, docker("logs", name).stdout + docker("logs", name).stderr)
+            with target(f"http://127.0.0.1:{port}"):
+                ok(reset(), 204)
+                r = ok(post("/releases", FEED, {"ecosystem": "wren", "package": "app", "version": "2.1.0", "day": 3,
+                                                "requires": [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}]}), 201)
+                self.assertEqual(r.full["release"]["requires"], [{"package": "libz", "range": {"introduced": "1.2.0", "fixed": "2.0.0"}}])
+                self.s(get("/dashboard"), 200)
+                self.s(get("/exposures?as_of=0", OPS), 200)
+        finally:
+            docker("rm", "-f", name)
+            docker("volume", "rm", f"{name}-data")
+            docker("rmi", "-f", tag)
+
     def test_L12_first_healthy_within_60s(self):
         env = os.environ.get("EXPOSURE_STARTUP_SECONDS")
         if not env:

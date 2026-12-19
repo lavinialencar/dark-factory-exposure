@@ -364,7 +364,7 @@ class Dash(T):
         ok(scane("d1", [("wren", "libz", "1.0.0")]), 200)
 
         def slow(route):
-            time.sleep(1.2)
+            time.sleep(4.0)
             route.continue_()
         self.page.route("**/summary", slow)
         self.goto()
