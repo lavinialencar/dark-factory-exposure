@@ -183,3 +183,5 @@ strictest reading where the spec is silent; the reason follows the line.
 
 ### Delivery
 - L127 [S] stage-2/ is a complete service: own Dockerfile, RUN.md (incl. how to open the dashboard), source; no .git inside; builds from a clean clone.
+
+**Stage 2 final: f69862e (stage-2/ last changed in 3c1e28b).** Verifier 127/127 passing (L13 plan timing fixed 4.5 s → 0.12 s); gate 8/8 planted faults caught; isolated harness s2-gate-final claimed stage 2 (suite 1 8/8, suite 2 12/12); world_2 default 60.4 quarter_score vs start 0 on 20 seeds. stage-2/ is frozen from here on.
