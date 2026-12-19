@@ -380,3 +380,19 @@ def known_exposures(as_of_day, known_day, token=OPS, **params):
 
 def summary_known(as_of_day, known_day, token=OPS):
     return get(f"/summary?as_of={as_of_day}&known={known_day}", token)
+
+
+def curl_batch(reqs, timeout=30):
+    """Fifty (or any number of) GETs in flight as separate curl processes, so the client's own interpreter does not add to the
+    time: reqs = [(path, token)], returns [(status, seconds as curl measured it)]."""
+    procs = []
+    for path, tok in reqs:
+        procs.append(subprocess.Popen(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{time_total}", "-m", str(timeout),
+                                       "-H", f"Authorization: Bearer {tok}", f"http://{HOST}:{PORT}{path}"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
+    out = []
+    for p in procs:
+        text, _ = p.communicate()
+        code, secs = (text.split() + ["0", "0"])[:2]
+        out.append((int(code), float(secs)))
+    return out

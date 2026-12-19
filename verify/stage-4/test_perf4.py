@@ -11,6 +11,23 @@ from lib import *
 class Volume4(T):
     RESET = False
 
+    def battery(self, label):
+        """Fifty reads in flight per kind, each as its own curl process, measured by curl."""
+        kinds = {
+            "known exposures": lambda d: (f"/exposures?limit=500&as_of={d % 150}&known={min(179, d % 150 + (d * 11) % 30)}", OPS),
+            "known summary": lambda d: (f"/summary?as_of={d % 150}&known={min(179, d % 150 + (d * 13) % 30)}", OPS),
+            "known exposures team": lambda d: (f"/exposures?limit=500&as_of={(d * 3) % 150}&known={min(179, (d * 3) % 150 + (d * 7) % 30)}",
+                                               f"tok-team-{d % 20:02}"),
+            "as_of exposures": lambda d: (f"/exposures?limit=500&as_of={d % 180}", OPS),
+            "as_of summary": lambda d: (f"/summary?as_of={d % 180}", OPS),
+            "as_of deployment": lambda d: (f"/deployments/dep{d:03}?as_of={(d * 7) % 180}", OPS),
+            "mixed": lambda d: ((f"/exposures?limit=500&as_of={d % 150}&known=179", OPS) if d % 2 else (f"/summary?as_of={d % 180}", OPS)),
+        }
+        for name, f in kinds.items():
+            rs = curl_batch([f(d) for d in range(50)])
+            self.assertTrue(all(c == 200 for c, _ in rs), (label, name, [r for r in rs if r[0] != 200][:3]))
+            self.curl_times[f"{label}: {name} x50"] = [secs for _, secs in rs]
+
     def test_L174_L188_L13_stage4_traffic_and_known_reads_within_a_second_over_a_180_day_quarter(self):
         times = {}
 
@@ -133,6 +150,8 @@ class Volume4(T):
                          ("as_of exposures team x50", lambda d: exposures(f"tok-team-{d % 20:02}", as_of=(d * 3) % 180, limit=500))):
             rs = parallel([(lambda d=d: timed(kind, fn(d))) for d in range(50)])
             self.assertTrue(all(x.status == 200 for x in rs), kind)
+        self.curl_times = {}
+        self.battery("steady")
         # a full paged read of the oldest and the newest day
         for d in (0, 179):
             after, total = None, 0
@@ -146,6 +165,23 @@ class Volume4(T):
                     break
                 after = f'{es[-1]["deployment_id"]}/{es[-1]["advisory_id"]}'
             self.assertEqual(total, summary_at(d).json["open_exposures"], d)
+        # straight after an import of the whole quarter, and straight after a restart: the first batches of reads
+        doc = call("GET", "/_test/export", key=NOKEY, timeout=120).full
+        before = (full_exposures(OPS, as_of=100, known=150), summary_known(100, 150).full)
+        ok(reset(fleet(teams=teams, deployments=deps), timeout=60), 204)
+        self.s(call("POST", "/_test/import", None, doc, key=NOKEY, timeout=300), 204)
+        self.battery("after import")
+        self.assertEqual((full_exposures(OPS, as_of=100, known=150), summary_known(100, 150).full), before)
+        if CONTAINER:
+            kill_and_start()
+            self.battery("after restart")
+            self.assertEqual((full_exposures(OPS, as_of=100, known=150), summary_known(100, 150).full), before)
+        worst = {k: round(max(v), 3) for k, v in self.curl_times.items()}
+        print("L188 curl-measured (fifty separate processes) maxima per batch:", worst, flush=True)
+        self.assertEqual({k: v for k, v in worst.items() if v >= 1.0}, {}, "batches over 1 s")
         slowest = {k: round(max(v), 3) for k, v in times.items()}
         print("L188 slowest per kind:", slowest, flush=True)
-        self.assertEqual({k: v for k, v in slowest.items() if v >= 1.0}, {}, "requests over 1 s")
+        client_bound = {k: v for k, v in slowest.items() if " x50" in k}
+        single = {k: v for k, v in slowest.items() if " x50" not in k}
+        self.assertEqual({k: v for k, v in single.items() if v >= 1.0}, {}, "requests over 1 s")
+        self.assertEqual({k: v for k, v in client_bound.items() if v >= 2.0}, {}, "threaded 50-in-flight batches over 2 s (client-bound)")
