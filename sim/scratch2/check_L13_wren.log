@@ -1,0 +1,8 @@
+{"day": 61, "slots": 1000, "same": true, "n": 3198, "nb": 3198, "slow": 0.15, "fast": 0.077}
+{"day": 62, "slots": 1000, "same": true, "n": 2837, "nb": 2837, "slow": 0.351, "fast": 0.073}
+{"day": 63, "slots": 1000, "same": true, "n": 1368, "nb": 1368, "slow": 0.104, "fast": 0.038}
+{"day": 64, "slots": 1000, "same": true, "n": 1196, "nb": 1196, "slow": 0.119, "fast": 0.034}
+{"day": 65, "slots": 1000, "same": true, "n": 1138, "nb": 1138, "slow": 0.127, "fast": 0.033}
+{"day": 66, "slots": 1000, "same": true, "n": 1367, "nb": 1367, "slow": 0.152, "fast": 0.042}
+{"day": 67, "slots": 1000, "same": true, "n": 1213, "nb": 1213, "slow": 0.167, "fast": 0.036}
+{"day": 180, "slots": 1000, "same": true, "n": 372, "nb": 372, "slow": 0.046, "fast": 0.016}

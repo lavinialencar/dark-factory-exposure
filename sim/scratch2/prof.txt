@@ -1,0 +1,44 @@
+plan times []
+         15118169 function calls (15118150 primitive calls) in 5.035 seconds
+
+   Ordered by: cumulative time
+   List reduced from 52 to 35 due to restriction <35>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+1502886/1502885    2.563    0.000    3.688    0.000 {built-in method builtins.max}
+ 11750243    1.125    0.000    1.125    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:202(<lambda>)
+  1425260    0.168    0.000    0.168    0.000 {method 'items' of 'dict' objects}
+        1    0.055    0.055    0.156    0.156 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:110(_options)
+      481    0.087    0.000    0.087    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:175(joins)
+    39114    0.016    0.000    0.043    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:83(_cost)
+    39114    0.016    0.000    0.027    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:91(from_)
+    45633    0.015    0.000    0.027    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/state.py:143(inside_set)
+    26569    0.014    0.000    0.023    0.000 {built-in method builtins.sum}
+        1    0.003    0.003    0.015    0.015 {built-in method _io.open}
+    94835    0.011    0.000    0.011    0.000 {method 'get' of 'dict' objects}
+    77736    0.009    0.000    0.009    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:126(<genexpr>)
+     3199    0.003    0.000    0.008    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:26(candidates)
+    42313    0.004    0.000    0.004    0.000 {built-in method builtins.min}
+     3198    0.002    0.000    0.004    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:75(_gap)
+    29520    0.004    0.000    0.004    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/state.py:23(fix_by_for)
+     3198    0.001    0.000    0.003    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/state.py:158(newer_releases)
+     8048    0.002    0.000    0.002    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/state.py:92(plannable)
+     3198    0.001    0.000    0.001    0.000 {built-in method _bisect.bisect_right}
+     9594    0.001    0.000    0.001    0.000 {method 'setdefault' of 'dict' objects}
+     1401    0.001    0.000    0.001    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/state.py:149(<genexpr>)
+      124    0.001    0.000    0.001    0.000 {built-in method builtins.sorted}
+     3198    0.001    0.000    0.001    0.000 {method 'append' of 'list' objects}
+     3199    0.001    0.000    0.001    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/planner.py:164(<genexpr>)
+     2244    0.001    0.000    0.001    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/state.py:52(contains)
+     3321    0.000    0.000    0.000    0.000 /Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice/sim/scratch2/../../stage-2/service/state.py:86(frozen)
+      480    0.000    0.000    0.000    0.000 {method 'discard' of 'set' objects}
+        1    0.000    0.000    0.000    0.000 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/pstats.py:107(__init__)
+        1    0.000    0.000    0.000    0.000 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/pstats.py:117(init)
+        1    0.000    0.000    0.000    0.000 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/pstats.py:136(load_stats)
+        1    0.000    0.000    0.000    0.000 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/profiling/tracing/__init__.py:67(create_stats)
+        1    0.000    0.000    0.000    0.000 {method 'disable' of '_lsprof.Profiler' objects}
+        1    0.000    0.000    0.000    0.000 <frozen _collections_abc>:792(get)
+        1    0.000    0.000    0.000    0.000 <frozen os>:724(__getitem__)
+        1    0.000    0.000    0.000    0.000 <frozen os>:812(encode)
+
+
