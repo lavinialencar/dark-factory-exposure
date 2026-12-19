@@ -91,3 +91,14 @@ Candidate f8fec2a, same sweep (limit 30 s, load 9-12): standard 64.90, shared 75
 77.62; audit clean on all 18 quarters; start losses identical to d6664cc and the reference.
 Slowest request seen 1.46 s (shared seed 4, plan) under load ~12; not a container measurement.
 Raw: `s3/http_f8fec2a_<profile>.{txt,json}`.
+
+### Stage 3 candidate b79dde2 (deterministic planner), seeds 0-5, HTTP + audit, limit 30 s
+
+| profile | default vs start | slowest |
+|---|---|---|
+| standard | 65.00 | 0.19 s |
+| shared | 75.90 | 0.18 s |
+| staggered | 77.62 | 0.21 s |
+
+Losses for default are identical with PYTHONHASHSEED unset and with PYTHONHASHSEED=7, on all 18 quarters.
+Start matches the reference losses in sim/s3/ref_seeds0-2.txt exactly. No audit breaks.
