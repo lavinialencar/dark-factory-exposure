@@ -19,6 +19,10 @@ chosen as the submitted run: it was started in a fresh room and a fresh reposito
 the mandates in `mandates/` and saved memory switched off, and nobody touched the room
 after the dispatch. We submit it as it ran rather than rerun it to change one sentence.
 
+The mandates, this file and the README were drafted with an AI assistant, which also typed
+the dispatch into the room at the owner's request. It wrote none of the code in `stage-1/`
+to `stage-4/`, `verify/` or `sim/`, and it sent nothing to the room after the dispatch.
+
 ## Seats
 
 | Seat | Harness | Model | Owns |
