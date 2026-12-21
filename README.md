@@ -14,6 +14,49 @@ Video of the room at work (1:09): https://youtu.be/x1KYoFE9gZM
 | Agent teamwork | `room.json`; the section "Where to look in room.json" in `FACTORY.md` lists the dispatch, the handoffs, a rejection that changed the code and the four gate sign-offs |
 | App | the stage-4 dashboard captures below; each `stage-N/RUN.md` starts its service |
 
+## How the factory works
+
+One human message started the room. After it, work moved between six seats like this
+(roles in `FACTORY.md`, every arrow is a kind of message you can find in `room.json`):
+
+```mermaid
+flowchart LR
+  D([Dispatch: the one human message]) --> L[lead: turns the spec into ledger lines]
+  L -->|ledger lines| B[builder: the service]
+  L -->|ledger lines| S[surface: Dockerfile, RUN.md, dashboard]
+  L -->|ledger lines| V[verifier: black-box tests, never reads the code]
+  B <-->|measured planner changes| O[optimizer: the judges' simulator vs the starting policy]
+  B -->|candidate commit| V
+  V -->|failing test| B
+  V --> G[gate: plants faults, runs the isolated harness]
+  S --> G
+  G -->|rejected| B
+  G -->|signed off| L
+  L -->|freeze the folder, open the next spec| L
+```
+
+The four stages on one clock (UTC). The red mark is the review that changed the code: the
+optimizer found the stage-3 planner gave different plans across process starts, the lead
+blocked the candidate, and the builder fixed it in `b79dde2` four minutes later.
+
+```mermaid
+gantt
+  dateFormat YYYY-MM-DD HH:mm
+  axisFormat %H:%M
+  section Stages
+  Stage 1, 1 h 47 min :s1, 2026-12-18 23:21, 2026-12-19 01:08
+  Stage 2, 2 h 10 min :s2, 2026-12-19 01:08, 2026-12-19 03:18
+  Stage 3, 6 h 10 min :s3, 2026-12-19 03:18, 2026-12-19 09:28
+  Stage 4, 6 h 41 min :s4, 2026-12-19 09:28, 2026-12-19 16:12
+  section Gate sign-offs
+  7 of 7 faults caught :milestone, 2026-12-19 01:08, 0m
+  8 of 8 faults caught :milestone, 2026-12-19 03:17, 0m
+  3 of 3 faults caught :milestone, 2026-12-19 09:27, 0m
+  5 of 5 faults caught :milestone, 2026-12-19 15:47, 0m
+  section Review
+  Planner blocked, fixed in b79dde2 :crit, milestone, 2026-12-19 06:04, 0m
+```
+
 ## Results
 
 | Stage | Folder | Isolated harness | Loss score vs starting policy | Quarters behind it |
