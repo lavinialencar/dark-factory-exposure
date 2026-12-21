@@ -20,7 +20,7 @@ One human message started the room. After it, work moved between six seats like 
 (roles in `FACTORY.md`, every arrow is a kind of message you can find in `room.json`):
 
 ```mermaid
-flowchart LR
+flowchart TD
   D([Dispatch: the one human message]) --> L[lead: turns the spec into ledger lines]
   L -->|ledger lines| B[builder: the service]
   L -->|ledger lines| S[surface: Dockerfile, RUN.md, dashboard]
