@@ -166,16 +166,91 @@ this factory on the exposure track only.
 
 ## Stand it up
 
-1. Install Band Desktop, Docker (we used Colima), Python 3.12, Git, Claude Code and Codex.
-2. Give the seats a clean profile: a separate `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, an
-   empty `HOME`, auto memory off, no plugins, no skills, no personal `CLAUDE.md`
-   (`claudeMdExcludes`), no MCP servers beyond Band's. We start Claude Code with
-   `--strict-mcp-config --disable-slash-commands` through a small wrapper script, and point
-   Band's runtime for each seat at that wrapper.
-3. Create the six agents in Band and load each mandate:
-   `band agent instructions set --as <owner>/<seat> --instructions-file mandates/<seat>.md`.
-4. Create a room with the six seats, restart each seat's host session for that room, and
-   check that all six are live and bound.
-5. Send one dispatch to the lead: where the workspace, specs, harness and result
-   repository are, the stage rules, and how the task is scored. Then leave the room alone
-   until the lead's final report.
+These are the commands we ran, with our paths replaced by `$FACTORY` (the workspace that
+holds `mandates/`, `bin/` and the challenge kit), `$HOME_REAL` (your own home directory)
+and `<owner>` (your Band handle).
+
+**1. Install.** Band Desktop, Docker (we used Colima), Python 3.12, Git, Claude Code and
+Codex. Sign Claude Code and Codex in once inside the clean profiles from step 2, not your
+everyday ones.
+
+**2. Give every seat a clean profile.** Seats must not inherit your memory, skills,
+plugins, MCP servers or personal `CLAUDE.md`. One environment file sets that up for all of
+them, `$FACTORY/bin/seat-env.sh`:
+
+```sh
+export HOME="$FACTORY/home-clean"            # empty home directory
+export CLAUDE_CONFIG_DIR="$HOME_REAL/.claude-band"
+export CODEX_HOME="$HOME_REAL/.codex-band"
+export DOCKER_CONFIG="$HOME_REAL/.docker"     # keep Docker reachable
+export DOCKER_HOST="unix://$HOME_REAL/.colima/default/docker.sock"
+export ENABLE_CLAUDEAI_MCP_SERVERS=false
+export CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS=1
+export CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1
+```
+
+`$CLAUDE_CONFIG_DIR/settings.json` turns off the rest: `"autoMemoryEnabled": false`,
+`"disableBundledSkills": true`, `"includeCoAuthoredBy": false`, every plugin you have
+installed set to `false` under `enabledPlugins`, and `claudeMdExcludes` listing your own
+`CLAUDE.md` files.
+
+Each harness starts through a two-line wrapper, so Band never launches a bare binary:
+
+```sh
+# $FACTORY/bin/seat-claude
+source "$FACTORY/bin/seat-env.sh"
+exec claude --strict-mcp-config --disable-slash-commands "$@"
+
+# $FACTORY/bin/seat-codex
+source "$FACTORY/bin/seat-env.sh"
+exec codex "$@"
+```
+
+Start Band Desktop itself with `CLAUDE_CONFIG_DIR` and `CODEX_HOME` set to the clean
+folders (quit the app and its `jamd` daemon first), so the runtimes it spawns inherit them.
+Before the run, check that a seat sees no tools of yours:
+`$FACTORY/bin/seat-claude -p "List your skills and MCP servers"` should name only Band's.
+
+**3. Create the six agents**, one Band session each:
+
+```sh
+cd $FACTORY
+mk() { band --session "df-$2" agent create --name "$1" --handle "$2" --description "$3" \
+         --cwd $FACTORY --runtime-auth inherit "${@:4}"; }
+C=(--transport claude-code-cli --spawn-command $FACTORY/bin/seat-claude)
+X=(--transport codex-app-server --spawn-command $FACTORY/bin/seat-codex)
+mk Lead      lead      "Runs the factory: ledger, assignments, sign-off. Writes no product code." "${C[@]}" --runtime-model claude-opus-5-5   --runtime-effort high
+mk Builder   builder   "Builds the service to the spec from assigned ledger lines."               "${C[@]}" --runtime-model claude-opus-5-5   --runtime-effort high
+mk Surface   surface   "Builds pages, container file and run instructions."                       "${C[@]}" --runtime-model claude-sonnet-5-5 --runtime-effort medium
+mk Verifier  verifier  "Black-box tests against the ledger; never reads the implementation."      "${C[@]}" --runtime-model claude-sonnet-5-5 --runtime-effort high
+mk Optimizer optimizer "Simulates the spec's score and proposes measured policy changes."         "${C[@]}" --runtime-model claude-opus-5-5   --runtime-effort high
+mk Gate      gate      "Plants faults to test the tests, runs the isolated harness, signs off."   "${X[@]}" --runtime-model gpt-6-luna        --runtime-effort high
+for s in lead builder surface verifier optimizer gate; do
+  band agent instructions set --as <owner>/$s --instructions-file mandates/$s.md
+done
+```
+
+**4. Open the room and wake every seat in it.** A room created from the command line
+starts with its seats dormant, and a dispatch sent then fails without warning. Restart each
+seat's host session for the new room and wait until all six report `live` and `bound`:
+
+```sh
+S=(lead builder surface verifier optimizer gate)
+ROOM=$(band chat new --as <owner>/lead $(for s in ${S[@]:1}; do echo --with <owner>/$s; done) \
+       | grep -o '[0-9a-f]\{8\}-[0-9a-f-]\{27\}' | head -1)
+band chat add $ROOM <owner> --as <owner>/lead          # so you can watch and dispatch
+for s in $S; do band restart --as <owner>/$s --host-session default-$ROOM; done
+sleep 25
+for s in $S; do echo "$s $(band status --as <owner>/$s | grep default-$ROOM | grep -o 'presence=[a-z]* binding=[a-z]*')"; done
+```
+
+**5. Dispatch once, then leave the room alone.** From your own account in Band Desktop,
+tag the lead and send one message with: the workspace, kit and result repository paths;
+where the specs are and the order to open them in; the folder layout; the exact check
+command; the other seats' handles; and how the work is scored. Ours is the owner's one message
+in `room.json`. Nothing else goes into the room until the lead reports.
+
+**6. Collect the evidence.** When the lead reports, export the room (in the Band console:
+the room's menu, Download, Download full room transcript) and save it unchanged as
+`room.json`. Token use comes from
+`python -m harness usage --home $CLAUDE_CONFIG_DIR --home $CODEX_HOME` in the kit folder.
