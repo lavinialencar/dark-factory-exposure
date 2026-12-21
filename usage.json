@@ -1,0 +1,33 @@
+{
+  "workspace": "/Users/lavinialencar/Developer/dark-factory/band-work/exposure-practice",
+  "sessions": 6,
+  "models": {
+    "claude-sonnet-5-5": {
+      "input": 1826,
+      "cache_write": 2156095,
+      "cache_read": 144663257,
+      "output": 670156,
+      "first": "2026-12-18T23:24:06.019Z",
+      "last": "2026-12-19T15:36:24.630Z",
+      "sessions": 2
+    },
+    "claude-opus-5-5": {
+      "input": 3198,
+      "cache_write": 4385851,
+      "cache_read": 266575728,
+      "output": 955521,
+      "first": "2026-12-18T23:21:35.474Z",
+      "last": "2026-12-19T16:13:09.368Z",
+      "sessions": 3
+    },
+    "gpt-6-luna": {
+      "input": 1641147,
+      "cache_write": 0,
+      "cache_read": 50947537,
+      "output": 119793,
+      "first": "2026-12-18T23:24:12.642Z",
+      "last": "2026-12-19T15:47:22.306Z",
+      "sessions": 1
+    }
+  }
+}

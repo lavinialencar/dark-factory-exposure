@@ -1,0 +1,130 @@
+# FACTORY.md
+
+Six seats in one Band room, two model families, one human message. This file is enough
+to stand the factory up again and point it at a different spec.
+
+## Result of this run
+
+| | |
+|---|---|
+| Stages reached | 4 of 4, each folder passing its own suite and every earlier one in isolated mode |
+| Human input | 1 message (the dispatch). Nothing else was sent to the room |
+| Ledger | 190 numbered obligations, every one covered by a named black-box test |
+| Planted faults caught by the tests | 23 of 23 (stage 1: 7, stage 2: 8, stage 3: 3, stage 4: 5) |
+| Wall-clock time | 16 h 51 min, dispatch at 23:21 UTC on 18 Dec to the stage-4 freeze at 16:12 UTC on 19 Dec |
+| Output tokens | 1,745,470 across 6 sessions (see `usage.json`) |
+
+The dispatch opens with "This is a practice run". It was written as a rehearsal and then
+chosen as the submitted run: it was started in a fresh room and a fresh repository, with
+the mandates in `mandates/` and saved memory switched off, and nobody touched the room
+after the dispatch. We submit it as it ran rather than rerun it to change one sentence.
+
+## Seats
+
+| Seat | Harness | Model | Owns |
+|---|---|---|---|
+| lead | Claude Code in Band Desktop | claude-opus-5-5 | the ledger, assignments, sign-off, commits. Writes no product code |
+| builder | Claude Code in Band Desktop | claude-opus-5-5 | the service, from the spec and the ledger lines it is given |
+| surface | Claude Code in Band Desktop | claude-sonnet-5-5 | pages people look at, Dockerfile, RUN.md |
+| verifier | Claude Code in Band Desktop | claude-sonnet-5-5 | black-box tests in `verify/`, one or more per ledger line. Never reads the implementation |
+| optimizer | Claude Code in Band Desktop | claude-opus-5-5 | the scored policy: measures the service against the starting policy with the supplied simulator, proposes measured changes |
+| gate | Codex in Band Desktop | gpt-6-luna, effort high | last check: plants faults in a scratch copy to test the tests, runs the harness in isolated mode, reads the diff for test-fitting |
+
+Work was spread across seats. Tool calls per seat in `room.json`: builder 714, verifier 642,
+optimizer 349, gate 344, lead 287, surface 89.
+
+## Design choices and why
+
+1. **A numbered ledger before any code.** The lead turns every "must", limit, number and
+   error case into one line with its spec section. Everything downstream refers to line
+   numbers: assignments, tests, commits, sign-off. Where the spec is silent the lead takes
+   the strictest reading and marks it `[choice]` with the reason, so a reviewer can see
+   every judgment call in one place.
+2. **The verifier never sees the code.** Its tests come from the spec and the ledger only,
+   so they cannot inherit the builder's misreadings. Coverage is reported as "covered N of
+   M ledger lines".
+3. **The gate is a different model family.** It plants small faults (off-by-one, wrong
+   comparison, dropped case, lost state on restart, slow path) and reruns the verifier's
+   tests on each. A fault the tests miss goes back to the verifier as a missing test. A
+   second family catches agreement that one family would share.
+4. **A seat only for the score.** The optimizer builds the starting policy as a separate
+   baseline and plays both against the judges' simulator on many seeds and every profile,
+   with the audit on and the 1 s limit checked. Policy changes go to the builder as a rule,
+   a reason and a measured delta, and only land if every ledger line still passes.
+5. **Cumulative frozen folders.** Each stage starts as a copy of the previous final
+   folder; a frozen folder is never edited again, even when a later stage finds a flaw in
+   it (see R1 and R3 below).
+6. **Handoffs carry the whole task.** Room messages over 8,000 characters are rejected, so
+   long handoffs go out as numbered parts with the full spec text.
+
+## How the factory catches bad work, with examples from this run
+
+| What went wrong | Who caught it | What changed |
+|---|---|---|
+| Plans differed between processes because Python's hash seed changed set iteration order | optimizer, replaying the same quarters in separate processes | builder made the planner walk slots and units in sorted order; verifier added tests across processes and hash seeds |
+| Stage-3 memory grew about 160 MB per full-size quarter when one container is reused (garbage frozen before collection) | builder and verifier, on repeated quarters with imports | fixed in stage 4, recorded as R3 for frozen stage 3 |
+| Kept-alive responses took 40 to 50 ms (headers and body in separate sends) | verifier timing tests | fixed in stage 4 (1.2 ms), recorded as R2 |
+| 23 planted faults across the four stages | gate | every one was caught by the verifier's suite; none needed a new test this run |
+
+## Measured cost
+
+Wall-clock time per stage (from the commit log):
+
+| Stage | Frozen at (UTC) | Time |
+|---|---|---|
+| 1 | 01:08, 19 Dec | 1 h 47 min |
+| 2 | 03:18 | 2 h 10 min |
+| 3 | 09:28 | 6 h 10 min |
+| 4 | 16:12 | 6 h 41 min |
+
+Tokens, from `harness usage` over the factory's own sessions only:
+
+| Model | Sessions | Input | Cache write | Cache read | Output |
+|---|---|---|---|---|---|
+| claude-opus-5-5 | 3 | 3,198 | 4,385,851 | 266,575,728 | 955,521 |
+| claude-sonnet-5-5 | 2 | 1,826 | 2,156,095 | 144,663,257 | 670,156 |
+| gpt-6-luna | 1 | 1,641,147 | 0 | 50,947,537 | 119,793 |
+
+All seats ran on flat-rate subscription plans (Claude and ChatGPT), so there is no
+per-token bill to report. Docker ran in Colima with 4 CPUs and about 6 GiB on a 10-core,
+16 GB laptop.
+
+## What failed, and what we would change
+
+1. **A hung Docker run held the shared lock for about 3 hours** during stage 3. Nothing
+   else could run a check until it cleared. The lead now has every run write an owner file
+   and a hard timeout; the next version of the mandates gives every check a time limit and
+   kills a job that holds the lock with no progress.
+2. **Seats were dormant in a room created from the command line**, and the first dispatch
+   showed "Not sent" with no warning. Fix: after creating the room, restart each seat's
+   host session for that room and confirm `presence=live binding=bound` before sending.
+3. **R1: `stage-2/RUN.md` says `cd stage-1`**, copied from stage 1. The harness builds
+   `stage-2/Dockerfile` directly, so checks pass, but a person following RUN.md by hand
+   builds the wrong service. Found by the surface seat after stage 2 froze, and left as is
+   because frozen folders are not edited. A RUN.md check before each freeze would have
+   caught it.
+4. **R4: one scan request took over 1 s once** in a stage-4 test run. It never recurred
+   in later full runs or in three slow-log rounds (no service call over 0.3 s). It looks
+   host-side, but it is unexplained, and one such stall would zero a graded quarter.
+5. **The gate kept posting task status after the run ended.** The run's last real message
+   is at 16:12 UTC on 19 Dec; later gate entries in `room.json` are idle status updates.
+   The next version tells the gate to stop after its final sign-off.
+6. **Stages 3 and 4 took 13 of the 17 hours.** Most of it was full-size simulation sweeps
+   while code was still changing. The next version measures on small samples while a
+   stage is open and runs the full sweep once, at freeze.
+
+## Stand it up
+
+1. Install Band Desktop, Docker (we used Colima), Python 3.12, Git, Claude Code and Codex.
+2. Give the seats a clean profile: a separate `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, an
+   empty `HOME`, auto memory off, no plugins, no skills, no personal `CLAUDE.md`
+   (`claudeMdExcludes`), no MCP servers beyond Band's. We start Claude Code with
+   `--strict-mcp-config --disable-slash-commands` through a small wrapper script, and point
+   Band's runtime for each seat at that wrapper.
+3. Create the six agents in Band and load each mandate:
+   `band agent instructions set --as <owner>/<seat> --instructions-file mandates/<seat>.md`.
+4. Create a room with the six seats, restart each seat's host session for that room, and
+   check that all six are live and bound.
+5. Send one dispatch to the lead: where the workspace, specs, harness and result
+   repository are, the stage rules, and how the task is scored. Then leave the room alone
+   until the lead's final report.
