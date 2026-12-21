@@ -39,6 +39,13 @@ Captured after the run, outside the room; the page itself is the factory's.
 |---|---|
 | ![Dashboard at 1280 px](docs/img/dashboard-1280.png) | ![Dashboard at 390 px](docs/img/dashboard-390.png) |
 
+The page also handles the cases around the data: before a token is entered, and when the
+token is not the ops token (the service answers 401 and the page says so in place).
+
+| Wrong token, 1280 px | Before sign-in, 390 px |
+|---|---|
+| ![Dashboard after a wrong token](docs/img/dashboard-wrong-token-1280.png) | ![Dashboard before sign-in](docs/img/dashboard-signin-390.png) |
+
 ## What is here
 
 | Path | What it is |
