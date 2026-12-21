@@ -6,7 +6,7 @@ Python 3.12 (standard library only), and nothing is fetched at run time.
 ## Build and start (from a fresh clone)
 
 ```sh
-cd stage-1
+cd stage-2
 docker build -t exposure .
 docker run --rm -e PORT=8080 -p 8080:8080 -v exposure-data:/data exposure
 ```

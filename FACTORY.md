@@ -141,7 +141,9 @@ per token. At list price, using the `PRICES` table in the kit's `harness/usage.p
    `stage-2/Dockerfile` directly, so checks pass, but a person following RUN.md by hand
    builds the wrong service. Found by the surface seat after stage 2 froze, and left as is
    because frozen folders are not edited. A RUN.md check before each freeze would have
-   caught it.
+   caught it. On 21 Dec, after the run, the owner changed that one line to `cd stage-2` by
+   hand (the only hand edit in any stage folder; no code changed). Tag `stage-2-final` still
+   points at the factory's original.
 4. **R4: one scan request took over 1 s once** in a stage-4 test run. It never recurred
    in later full runs or in three slow-log rounds (no service call over 0.3 s). It looks
    host-side, but it is unexplained, and one such stall would zero a graded quarter.

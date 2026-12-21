@@ -64,4 +64,6 @@ docker run --rm -e PORT=8080 -p 8080:8080 -v exposure-data:/data exposure
 curl http://localhost:8080/health
 ```
 
-Known issue: `stage-2/RUN.md` says `cd stage-1` (R1 in `LEDGER.md`). Use `cd stage-2`.
+One hand edit after the run: `stage-2/RUN.md` said `cd stage-1` (R1 in `LEDGER.md`); the owner
+changed that line to `cd stage-2` on 21 Dec. No code was changed. The factory's original is
+at tag `stage-2-final`.
