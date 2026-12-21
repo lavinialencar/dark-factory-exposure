@@ -3,6 +3,8 @@
 A six-seat Band factory built all four stages of the exposure service from one dispatch.
 No human message reached the room after it.
 
+Video of the room at work (1:09): https://youtu.be/cXaC7T5YRA0
+
 | Stage | Folder | Isolated harness | Loss score vs starting policy (lead's audited run) |
 |---|---|---|---|
 | 1 | `stage-1/` | passes stage 1 | about 52.9 |
