@@ -13,6 +13,15 @@ No human message reached the room after it.
 The service planner beat the starting policy on every quarter played. In stage 4 the
 slowest request was 0.34 s.
 
+## The dashboard
+
+`GET /dashboard` on the stage-4 service, after one staggered quarter (seed 7, 8,619 calls).
+Captured after the run, outside the room; the page itself is the factory's.
+
+| Desktop, 1280 px | Phone, 390 px |
+|---|---|
+| ![Dashboard at 1280 px](docs/img/dashboard-1280.png) | ![Dashboard at 390 px](docs/img/dashboard-390.png) |
+
 ## What is here
 
 | Path | What it is |
