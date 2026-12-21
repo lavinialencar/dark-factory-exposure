@@ -14,6 +14,36 @@ Video of the room at work (1:09): https://youtu.be/x1KYoFE9gZM
 | Agent teamwork | `room.json`; the section "Where to look in room.json" in `FACTORY.md` lists the dispatch, the handoffs, a rejection that changed the code and the four gate sign-offs |
 | App | the stage-4 dashboard captures below; each `stage-N/RUN.md` starts its service |
 
+## Check our claims in 10 minutes
+
+Clone this repository into `band-work/` of the kit workspace, next to `kit/`, so the paths
+below resolve. Each command was run on a fresh clone on 21 Dec; the expected output is what
+we got.
+
+```sh
+cd kit && . .venv/bin/activate
+
+# 1. Gates 1, 2 and 4 (about 5 s)
+python -m harness check --track exposure ../band-work/dark-factory-exposure
+#    ok: gates 1, 2 and the mandate part of gate 4 pass
+
+# 2. Every stage folder claims its own stage, in isolated mode (Docker builds each folder from a clean container)
+python -m harness run --track exposure --repo ../band-work/dark-factory-exposure --all --mode isolated
+#    summary.json: folders 1 to 4 all "claimed": true, "share": 1.0, "highest_contiguous" 1, 2, 3, 4
+
+# 3. One stage-4 quarter in the judges' simulator, start policy vs ours (about 1 min idle)
+cd ../band-work/dark-factory-exposure
+../../kit/.venv/bin/python sim/world_run.py --stage=4 --service stage-4/service \
+    --policies start,default --seeds 0 --profile standard
+#    seed 0: start 185167488 (0.0), default 75074116 (59.5)
+```
+
+Step 3 plays the quarter over HTTP against two local copies of the stage-4 service, one per
+plan policy, with the real 1 s limit. On a busy machine add `--limit 30`: the loss stays the
+same and only the timing check is relaxed (our fresh-clone run used it, at load average 64,
+and gave the same 75074116). Seeds 1 to 5 and the other three profiles are in
+`sim/s4/http_7a12204_*.txt`.
+
 ## How the factory works
 
 One human message started the room. After it, work moved between six seats like this
