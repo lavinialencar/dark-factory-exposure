@@ -109,7 +109,7 @@ per-token bill to report. Docker ran in Colima with 4 CPUs and about 6 GiB on a 
 5. **The gate kept posting task status after the run ended.** The run's last real message
    is at 16:12 UTC on 19 Dec; later gate entries in `room.json` are idle status updates.
    The next version tells the gate to stop after its final sign-off.
-6. **Stages 3 and 4 took 13 of the 17 hours.** Most of it was full-size simulation sweeps
+6. **Stages 3 and 4 took 13 of the 17 hours.** Their simulation sweeps ran at full size
    while code was still changing. The next version measures on small samples while a
    stage is open and runs the full sweep once, at freeze.
 
