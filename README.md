@@ -46,6 +46,13 @@ token is not the ops token (the service answers 401 and the page says so in plac
 |---|---|
 | ![Dashboard after a wrong token](docs/img/dashboard-wrong-token-1280.png) | ![Dashboard before sign-in](docs/img/dashboard-signin-390.png) |
 
+| Filtered to one ecosystem (`plain`), 1280 px | Service stopped, then Refresh, 1280 px |
+|---|---|
+| ![Dashboard filtered by ecosystem](docs/img/dashboard-filter-1280.png) | ![Dashboard when the service is down](docs/img/dashboard-offline-1280.png) |
+
+On a wrong token or a lost service the page hides the whole fleet and keeps only the message,
+as the stage-2 spec asks for the error state.
+
 ## What is here
 
 | Path | What it is |
