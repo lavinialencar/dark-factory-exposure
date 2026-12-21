@@ -5,12 +5,27 @@ No human message reached the room after it.
 
 Video of the room at work (1:09): https://youtu.be/x1KYoFE9gZM
 
-| Stage | Folder | Isolated harness | Loss score vs starting policy (lead's audited run) |
-|---|---|---|---|
-| 1 | `stage-1/` | passes stage 1 | about 52.9 |
-| 2 | `stage-2/` | passes stages 1 and 2 | 60.4 |
-| 3 | `stage-3/` | passes stages 1 to 3 | 65.0 standard, 75.9 shared, 77.6 staggered |
-| 4 | `stage-4/` | passes stages 1 to 4 | 57.2 standard, 71.1 shared, 71.2 staggered, 66.9 interrupted |
+## For judges: where each criterion lives
+
+| Criterion | Where to look |
+|---|---|
+| Factory | `FACTORY.md` (design, measured cost, what it caught, how to stand it up again) and `mandates/` (the six seats) |
+| Exposure | the scores below, with the quarters behind each one; `sim/README.md` has every sweep and its raw files |
+| Agent teamwork | `room.json`; the section "Where to look in room.json" in `FACTORY.md` lists the dispatch, the handoffs, a rejection that changed the code and the four gate sign-offs |
+| App | the stage-4 dashboard captures below; each `stage-N/RUN.md` starts its service |
+
+## Results
+
+| Stage | Folder | Isolated harness | Loss score vs starting policy | Quarters behind it |
+|---|---|---|---|---|
+| 1 | `stage-1/` | passes stage 1 | 52.0 on seeds 0-5, 52.9 on seeds 6-19 | 20 (seeds 0-19) |
+| 2 | `stage-2/` | passes stages 1 and 2 | 60.4 | 20 (seeds 0-19) |
+| 3 | `stage-3/` | passes stages 1 to 3 | 65.0 standard, 75.9 shared, 77.6 staggered | 18 (seeds 0-5, 3 profiles) |
+| 4 | `stage-4/` | passes stages 1 to 4 | 57.2 standard, 71.1 shared, 71.2 staggered, 66.9 interrupted | 24 (seeds 0-5, 4 profiles, real 1 s limit) |
+
+The optimizer measured every score over HTTP with the kit's simulator for that stage
+(`world_N`), with the audit on and `held.quarter_score` against the starting policy run as
+a separate service. The judges play their own quarters, so their numbers will differ from these.
 
 The service planner beat the starting policy on every quarter played. In stage 4 the
 slowest request was 0.34 s.

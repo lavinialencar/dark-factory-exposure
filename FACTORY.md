@@ -37,6 +37,31 @@ to `stage-4/`, `verify/` or `sim/`, and it sent nothing to the room after the di
 Work was spread across seats. Tool calls per seat in `room.json`: builder 714, verifier 642,
 optimizer 349, gate 344, lead 287, surface 89.
 
+## Where to look in room.json
+
+`room.json` holds 6,846 seat messages up to the final report (text, tool calls and results,
+task updates, thoughts). Share by seat: builder 28%, verifier 25%, lead 15%, gate 14%,
+optimizer 13%, surface 4%. Each row below gives the time (UTC) and the first 8 characters
+of the message `id`.
+
+| Time | Seat | id | What happens |
+|---|---|---|---|
+| 18 Dec 23:21 | owner | `8663fe14` | the dispatch, the only human message |
+| 23:23 | lead | `23cca5a7` | stage-1 ledger of 86 obligations, work split by seat |
+| 23:24 | lead | `a6e749f6` | handoff in parts: the stage-1 spec verbatim, part 1 of 3 |
+| 19 Dec 01:08 | gate | `70a1e39e` | stage 1 sign-off: 7 of 7 planted faults caught |
+| 01:09 | lead | `c039209b` | stage 1 frozen at `b7232b4` |
+| 03:17 | gate | `c1aff5d8` | stage 2 sign-off: 8 of 8 planted faults caught |
+| 06:04 | optimizer | `413cdda3` | finds the stage-3 planner gives different plans across process starts |
+| 06:04 | lead | `7a4efee4` | blocks the candidate: it breaks L83 and L150 |
+| 06:05 | gate | `0e46fc47` | refuses to test `e726ee6` until the fix lands |
+| 06:08 | builder | `b454d8bc` | root cause fixed in `b79dde2` (sorted walk over taken slots) |
+| 06:11 | optimizer | `af969bc4` | checks that frozen stages 1 and 2 do not have the problem |
+| 09:27 | gate | `45fc9833` | stage 3 sign-off: 3 of 3 planted faults caught |
+| 15:47 | gate | `87920128` | stage 4 sign-off: 5 of 5 planted faults caught |
+| 16:12 | optimizer | `8c449492` | the planner beats the starting policy on all 24 stage-4 quarters |
+| 16:12 | lead | `81989e97` | final report: all four stages pass and are frozen |
+
 ## Design choices and why
 
 1. **A numbered ledger before any code.** The lead turns every "must", limit, number and
@@ -90,8 +115,17 @@ Tokens, from `harness usage` over the factory's own sessions only:
 | claude-sonnet-5-5 | 2 | 1,826 | 2,156,095 | 144,663,257 | 670,156 |
 | gpt-6-luna | 1 | 1,641,147 | 0 | 50,947,537 | 119,793 |
 
-All seats ran on flat-rate subscription plans (Claude and ChatGPT), so there is no
-per-token bill to report. Docker ran in Colima with 4 CPUs and about 6 GiB on a 10-core,
+All seats ran on flat-rate subscription plans (Claude and ChatGPT), so nothing was billed
+per token. At list price, using the `PRICES` table in the kit's `harness/usage.py` on
+`usage.json`, the Claude seats come to US$ 120.93:
+
+| Model | List-price spend |
+|---|---|
+| claude-opus-5-5 | US$ 94.37 |
+| claude-sonnet-5-5 | US$ 26.56 |
+| gpt-6-luna | not in the kit's table, left unpriced rather than guessed |
+
+ Docker ran in Colima with 4 CPUs and about 6 GiB on a 10-core,
 16 GB laptop.
 
 ## What failed, and what we would change
@@ -111,12 +145,22 @@ per-token bill to report. Docker ran in Colima with 4 CPUs and about 6 GiB on a 
 4. **R4: one scan request took over 1 s once** in a stage-4 test run. It never recurred
    in later full runs or in three slow-log rounds (no service call over 0.3 s). It looks
    host-side, but it is unexplained, and one such stall would zero a graded quarter.
-5. **The gate kept posting task status after the run ended.** The run's last real message
-   is at 16:12 UTC on 19 Dec; later gate entries in `room.json` are idle status updates.
+5. **The gate kept posting task status after the run ended.** The last seat text is at
+   16:12:48 UTC on 19 Dec, 16 h 51 min after the dispatch. After it, `room.json` holds 126
+   gate task updates and one lead task update, up to 03:02 UTC on 21 Dec. They are idle
+   status updates: the delivery time is 16 h 51 min, though the room spans 52 h.
    The next version tells the gate to stop after its final sign-off.
 6. **Stages 3 and 4 took 13 of the 17 hours.** Their simulation sweeps ran at full size
    while code was still changing. The next version measures on small samples while a
    stage is open and runs the full sweep once, at freeze.
+
+## Point it at another problem
+
+The six mandates name no challenge: none of them mentions exposure, its specs or its
+scoring. What changes for a new problem is the dispatch alone: where the specs, the harness
+and the result repository live, the stage rules, and how the work is scored. The lead turns
+the new specs into a new ledger, and every other seat works from ledger lines. We have run
+this factory on the exposure track only.
 
 ## Stand it up
 
