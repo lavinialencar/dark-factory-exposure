@@ -45,8 +45,9 @@ optimizer 349, gate 344, lead 287, surface 89.
    M ledger lines".
 3. **The gate is a different model family.** It plants small faults (off-by-one, wrong
    comparison, dropped case, lost state on restart, slow path) and reruns the verifier's
-   tests on each. A fault the tests miss goes back to the verifier as a missing test. A
-   second family catches agreement that one family would share.
+   tests on each. A fault the tests miss goes back to the verifier as a missing test. With
+   a second family checking, a mistake that every Claude seat makes the same way can still
+   be caught.
 4. **A seat only for the score.** The optimizer builds the starting policy as a separate
    baseline and plays both against the judges' simulator on many seeds and every profile,
    with the audit on and the 1 s limit checked. Policy changes go to the builder as a rule,
